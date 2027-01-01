@@ -15,14 +15,14 @@ fn learned(asks: vec4f, lean: vec4f, says: vec4f) -> vec4f {
   return fma(vec4f(c.w), u.net[7], fma(vec4f(c.z), u.net[6], fma(vec4f(c.y), u.net[5], fma(vec4f(c.x), u.net[4], says))));
 }
 `,u={part:.02,plain:.015,rich:.055,stays:.85},d=[16,176],f=[8,160],p=[``,`turn`,`ends`,`rich`,`edge`,`second`,`run`,`mover`,`young`,`thin`],m=e=>`${p.indexOf(e)<<12}u`,h=(e=!1,t=!0,n=!0)=>`
-${q}
+${K}
 struct Args { corners: u32, squares: atomic<u32>, first: u32, base: u32 }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var depth: texture_depth_2d;
 @group(0) @binding(2) var known: texture_2d<u32>;
 @group(0) @binding(3) var nearest: sampler;
 @group(0) @binding(4) var before: texture_depth_2d;
-@group(0) @binding(5) var told: texture_2d<u32>;
+@group(0) @binding(5) var told: texture_2d_array<u32>;
 @group(0) @binding(6) var last: texture_2d<u32>;
 @group(0) @binding(7) var<storage, read_write> args: Args;
 @group(0) @binding(8) var<storage, read_write> list: array<u32>;
@@ -48,30 +48,29 @@ struct Under {
   /** Of the one it lay over most: how much its pixels have been found to differ (0 to 1), and how many frames in a row it has rested. */
   peak: f32,
   run: u32,
-  /** Whether some of it was too young to go on from, by its own pixels' word (told, bit 1). */
+  /** Whether some of it was too young to go on from, by its own pixels' word (\`STIRRED\`). */
   young: bool,
-  /** Whether something thin stood before what was behind it (bit 2). */
+  /** Whether something thin stood before what was behind it. */
   thin: bool,
 }
 fn under(at: vec2f) -> Under {
-  let c = at * u.small * ${K(1/8)};
+  let c = at * u.small * ${G(1/8)};
   let place = c / vec2f(textureDimensions(told));
-  let t = textureGather(0, told, nearest, place);
+  let t = textureGather(0, told, nearest, place, ${y.tells}u);
+  let y = textureGather(0, told, nearest, place, ${y.young}u);
   let r = textureGather(0, last, nearest, place);
   // (One that it only touches by a pixel doesn't count.)
   let share = fract(c - 0.5);
   let on = vec4<bool>(share.x < 0.875 && share.y > 0.125, share.x > 0.125 && share.y > 0.125, share.x > 0.125 && share.y < 0.875, share.x < 0.875 && share.y < 0.875);
   let near = most(select(vec4f(0.0), vec4f((t >> vec4u(16u)) & vec4u(255u)), on));
   let far = least(select(vec4f(255.0), vec4f(t >> vec4u(24u)), on));
-  let says = t & select(vec4u(0u), vec4u(6u), on);
-  let said = says.x | says.y | says.z | says.w;
   let bent = most(select(vec4f(0.0), vec4f((t >> vec4u(8u)) & vec4u(255u)), on));
   // (What goes along with a square is that of the one it lay over most, or it would spread by a square a frame.)
   let most4 = vec4<bool>(share.x < 0.5 && share.y >= 0.5, share.x >= 0.5 && share.y >= 0.5, share.x >= 0.5 && share.y < 0.5, share.x < 0.5 && share.y < 0.5);
   let peak = most(select(vec4f(0.0), vec4f((r >> vec4u(2u)) & vec4u(1023u)), most4));
   let runs = select(vec4u(0u), r & vec4u(3u), most4);
-  return Under(exp2(fma(near, ${K(1/d[0])}, ${K(-d[1]/d[0])})), exp2(fma(far, ${K(1/d[0])}, ${K(-d[1]/d[0])})), exp2(fma(bent, ${K(1/f[0])}, ${K(-f[1]/f[0])})),
-    peak * ${(1/1023).toFixed(9)}, max(max(runs.x, runs.y), max(runs.z, runs.w)), (said & 2u) != 0u, (said & 4u) != 0u);
+  return Under(exp2(fma(near, ${G(1/d[0])}, ${G(-d[1]/d[0])})), exp2(fma(far, ${G(1/d[0])}, ${G(-d[1]/d[0])})), exp2(fma(bent, ${G(1/f[0])}, ${G(-f[1]/f[0])})),
+    peak * ${(1/1023).toFixed(9)}, max(max(runs.x, runs.y), max(runs.z, runs.w)), any(on & (y != vec4u(0u))), any(on & ((t & vec4u(1u)) != vec4u(0u))));
 }
 
 /** How much the pixels round there differ: one of the four by fours that lie in a line of the cache, another of nine every frame. */
@@ -95,11 +94,11 @@ struct Answer {
 }
 fn asked(square: vec2u) -> Answer {
   // One place of it stands for all, beside its middle: four pixels that lie in one line of the cache.
-  let c = vec2f(square * 8u) + ${K(3)};
+  let c = vec2f(square * 8u) + ${G(3)};
   let q = textureGather(depth, nearest, c * u.perSmall);
   let front = least(q);
   // (Sky is all but free to draw, and a pixel of it drawn costs the large picture less than one that goes on.)
-  if (front < ${K(U)}) { return Answer(0u, 0u); }
+  if (front < ${G(V)}) { return Answer(0u, 0u); }
   let uv = (c + u.jitter) * u.perSmall;
   let still = placed(uv);
   let middle = u.perSmall;
@@ -112,16 +111,16 @@ fn asked(square: vec2u) -> Answer {
   let eyes = dot(eye, eye);
   let here = over(front);
   // (What was written down comes in steps of a twentieth.)
-  let near = fma(here, ${K(V.sameNear)}, ${K(1.05+V.sameWithin)});
+  let near = fma(here, ${G(z.sameNear)}, ${G(1.05+z.sameWithin)});
   // The nearest there can be in the squares it lay over, if this goes on as it leans here.
-  let leans = (abs(q.y - q.x + q.z - q.w) + abs(q.x - q.w + q.y - q.z)) * -u.over.x * ${K(6)};
+  let leans = (abs(q.y - q.x + q.z - q.w) + abs(q.x - q.w + q.y - q.z)) * -u.over.x * ${G(6)};
   var mine = here * part;
   var a = under(at + middle);
   var how = 1u;
   if (a.near > (here + min(leans, 0.5 * here)) * part * near) {
     // Something nearer stood there than the first depth has here: one of its edges beside this place, or something that isn't in it.
     how = 2u;
-    if ((a.near - mine) * (a.near - mine) * eyes > ${K(u.part)}) {
+    if ((a.near - mine) * (a.near - mine) * eyes > ${G(u.part)}) {
       // And it parts from what is behind. All of it must be of that thing, then, where that was (as far off as it is, or nearly).
       let there = a.near * was.z;
       was = sunk(still, deep(there));
@@ -132,7 +131,7 @@ fn asked(square: vec2u) -> Answer {
       if (a.near > mine * 1.35 || a.far * 1.35 < mine) { how = 0u; }
     }
   } else if (front == 1.0) { return Answer(0u, 0u); }
-  let peak = max(found(at + middle), a.peak * ${K(u.stays)});
+  let peak = max(found(at + middle), a.peak * ${G(u.stays)});
   let keeps = u32(min(peak, 1.0) * 1023.0 + 0.5) << 2u;
   // Whose turn it is: of two by two squares one a frame, and the one across from it two frames later.
   let turn = (((square.x + square.y) & 1u) + 2u * (square.y & 1u) + u32(u.frame)) & 3u;
@@ -140,25 +139,25 @@ fn asked(square: vec2u) -> Answer {
   if (how == 0u) { return Answer(0u, keeps | ${m(`ends`)}); }
   let gone = (at - uv) * u.size;
   let went = dot(gone, gone);
-  let stands = went < ${K(V.stands)};
+  let stands = went < ${G(z.stands)};
   let shows = peak${e?` * exp2(log2(1.0 + exp2(log2(1.1025 * went + 1e-6) * 1.55)) * -0.35)`:``};
-  let easy = stands || shows < ${K(u.plain)};
-  if (shows >= ${K(u.rich)}) { return Answer(0u, keeps | ${m(`rich`)}); }
-  if (a.bent * a.bent * eyes > ${K(u.part)}) { return Answer(0u, keeps | ${m(`edge`)}); }
+  let easy = stands || shows < ${G(u.plain)};
+  if (shows >= ${G(u.rich)}) { return Answer(0u, keeps | ${m(`rich`)}); }
+  if (a.bent * a.bent * eyes > ${G(u.part)}) { return Answer(0u, keeps | ${m(`edge`)}); }
 ${n?`  // (A pole that every fourth frame knows nothing of thins out and breaks where a square ends.)
   if (a.thin) { return Answer(0u, keeps | ${m(`thin`)}); }
 `:``}  if (turn == 2u && !easy) { return Answer(0u, keeps | ${m(`second`)}); }
-  if (a.run >= select(${V.runs}u, ${V.runsStill}u, easy)) { return Answer(0u, keeps | ${m(`run`)}); }
+  if (a.run >= select(${z.runs}u, ${z.runsStill}u, easy)) { return Answer(0u, keeps | ${m(`run`)}); }
   // Something moved by itself here or in one of the squares round it, a frame ago?
   let one = 1.0 / vec2f(textureDimensions(told));
   let own = (vec2f(square) + 0.5) * one;
-  let round = textureGather(0, told, nearest, own - 0.5 * one) | textureGather(0, told, nearest, own + 0.5 * one) | textureGather(0, told, nearest, own + vec2f(0.5, -0.5) * one) | textureGather(0, told, nearest, own + vec2f(-0.5, 0.5) * one);
-  if (((round.x | round.y | round.z | round.w) & 1u) != 0u) { return Answer(0u, keeps | ${m(`mover`)}); }
+  let round = textureGather(0, told, nearest, own - 0.5 * one, ${y.moved}u) | textureGather(0, told, nearest, own + 0.5 * one, ${y.moved}u) | textureGather(0, told, nearest, own + vec2f(0.5, -0.5) * one, ${y.moved}u) | textureGather(0, told, nearest, own + vec2f(-0.5, 0.5) * one, ${y.moved}u);
+  if ((round.x | round.y | round.z | round.w) != 0u) { return Answer(0u, keeps | ${m(`mover`)}); }
   // Does the history hold there: with some frames behind it, inside the picture, and nothing that moved by itself? (All of it: what a soldier
   // has just left is a strip of a square, and one place of it says nothing of that. At one place even so: a square that rested marks nothing.)
 ${t?`  if (a.young) { return Answer(0u, keeps | ${m(`young`)}); }
 `:``}  let bits = textureLoad(known, within(at), 0).r;
-  if (was.z <= 0.0 || any(at != clamp(at, vec2f(0.0), vec2f(1.0))) || (bits & 15u) < ${V.trusted}u || bits >= 0x8000u) { return Answer(0u, keeps | ${m(`young`)}); }
+  if (was.z <= 0.0 || any(at != clamp(at, vec2f(0.0), vec2f(1.0))) || (bits & 15u) < ${z.trusted}u || bits >= 0x8000u) { return Answer(0u, keeps | ${m(`young`)}); }
   return Answer(how, keeps | min(a.run + 1u, 3u));
 }
 
@@ -168,7 +167,7 @@ fn standing(p: vec2i, z: f32) -> f32 {
   let was = sunk(still, z);
   let here = over(z);
   var there = over(textureLoad(before, within(was.xy / was.z), 0)) * was.z;
-  if (there <= here * (1.0 + ${K(V.sameWithin)} + ${K(V.sameNear)} * here)) { return z; }
+  if (there <= here * (1.0 + ${G(z.sameWithin)} + ${G(z.sameNear)} * here)) { return z; }
   // (Where it stood, as far off as it is: once more. Past its edge what was found stays.)
   let at = sunk(still, deep(there));
   let again = over(textureLoad(before, within(at.xy / at.z), 0)) * at.z;
@@ -177,7 +176,7 @@ fn standing(p: vec2i, z: f32) -> f32 {
 }
 
 @compute @workgroup_size(16) fn rest(@builtin(global_invocation_id) id: vec3u) {
-  let row = u32(ceil(u.small.x * ${K(1/8)}));
+  let row = u32(ceil(u.small.x * ${G(1/8)}));
   if (id.x >= u32(u.squares)) { return; }
   let square = vec2u(id.x % row, id.x / row);
   var a = Answer(0u, 0u);
@@ -197,18 +196,18 @@ fn standing(p: vec2i, z: f32) -> f32 {
     textureStore(laid, p, vec4f(z.w));
   }
 }
-`,g=class{device;step;nearest;squares=0;answer=null;kept=[];at=0;constructor(e,t,n,r){this.device=e,this.step=new B(e,h(t,n,r),`rest`,[N,L,I,R,L,I,I,P,P,z(`r32float`),z(`r32uint`),F,z(`r32uint`)]),this.nearest=e.createSampler()}resize(e,t){this.dispose(),this.squares=e*t;let n=()=>{let n=this.device.createTexture({size:[e,t],format:`r32uint`,usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});return{texture:n,view:n.createView()}};this.answer=n(),this.kept=[n(),n()],this.step.forget()}get chosen(){return this.answer.view}choose(e,t,n){this.at=1-this.at,this.step.run(e,[t.numbers,t.depth,t.known,this.nearest,t.before,n,this.kept[1-this.at].view,t.args,t.list,t.laid,this.chosen,t.past,this.kept[this.at].view],Math.ceil(this.squares/16))}dispose(){for(let e of[this.answer,...this.kept])e?.texture.destroy();this.answer=null,this.kept=[]}},_=[`face`,`bumpy`,`edge`,`on`,`onBumpy`,`onEdge`,`sky`,`gun`,`rest`],v=7,y=.02,b=(e,t)=>t.learned&&(e===`face`||e===`bumpy`||e===`edge`),x={bumpy:`depth`,edge:`depth`,onBumpy:`laid`,onEdge:`laid`},S=e=>e===`face`||e===`bumpy`||e===`edge`,C=(e,t)=>`${q}@group(0) @binding(0) var<uniform> u: U;
+`,g=class{device;step;nearest;squares=0;answer=null;kept=[];at=0;constructor(e,t,n,r){this.device=e,this.step=new R(e,h(t,n,r),`rest`,[j,F,P,I,F,_e,P,M,M,L(`r32float`),L(`r32uint`),N,L(`r32uint`)]),this.nearest=e.createSampler()}resize(e,t){this.dispose(),this.squares=e*t;let n=()=>{let n=this.device.createTexture({size:[e,t],format:`r32uint`,usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});return{texture:n,view:n.createView()}};this.answer=n(),this.kept=[n(),n()],this.step.forget()}get chosen(){return this.answer.view}choose(e,t,n){this.at=1-this.at,this.step.run(e,[t.numbers,t.depth,t.known,this.nearest,t.before,n,this.kept[1-this.at].view,t.args,t.list,t.laid,this.chosen,t.past,this.kept[this.at].view],Math.ceil(this.squares/16))}dispose(){for(let e of[this.answer,...this.kept])e?.texture.destroy();this.answer=null,this.kept=[]}},_=[`face`,`bumpy`,`edge`,`on`,`onBumpy`,`onEdge`,`sky`,`gun`,`rest`],v=6,y={tells:0,moved:1,young:2},b=.02,x=(e,t)=>t.learned&&(e===`face`||e===`bumpy`||e===`edge`),S={bumpy:`depth`,edge:`depth`,onBumpy:`laid`,onEdge:`laid`},C=e=>e===`face`||e===`bumpy`||e===`edge`,w=(e,t)=>`${K}@group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var color: texture_2d<f32>;
-${x[e]===`depth`?`@group(0) @binding(2) var depth: texture_depth_2d;
-`:x[e]?`@group(0) @binding(8) var laid: texture_2d<f32>;
-`:``}${S(e)?`@group(0) @binding(3) var mv: texture_2d<f32>;
-@group(0) @binding(11) var stirred: texture_storage_2d<r32uint, write>;
+${S[e]===`depth`?`@group(0) @binding(2) var depth: texture_depth_2d;
+`:S[e]?`@group(0) @binding(8) var laid: texture_2d<f32>;
+`:``}${C(e)?`@group(0) @binding(3) var mv: texture_2d<f32>;
+@group(0) @binding(11) var stirred: texture_storage_2d_array<r32uint, write>;
 `:``}@group(0) @binding(4) var past: texture_2d<f32>;
 @group(0) @binding(5) var known: texture_2d<u32>;
 @group(0) @binding(6) var nearest: sampler;
 @group(0) @binding(7) var linear: sampler;
 @group(0) @binding(10) var<storage, read> tiles: array<u32>;
-${w()}${b(e,t)?l:``}
+${T()}${x(e,t)?l:``}
 struct V {
   @builtin(position) at: vec4f,
   /** Where it lies in the small picture (px of that, less how far aside this frame's samples fell). */
@@ -217,7 +216,7 @@ struct V {
   @location(8) grain: f32,
   /** The first and the last of the samples' corners there are to ask round. */
   @location(6) @interpolate(flat) rim: vec4f,
-${x[e]?`  /** Where it was but for its depth's part (guss.ts). */
+${S[e]?`  /** Where it was but for its depth's part (guss.ts). */
   @location(0) was: vec3f,
 `:`  /** Where it was (0 to 1). */
   @location(0) uv: vec2f,
@@ -227,11 +226,11 @@ ${x[e]?`  /** Where it was but for its depth's part (guss.ts). */
   @location(2) @interpolate(flat) room: vec4f,
   /** How far it moves (px a frame, squared); 1 in a still picture, 0 in one that moves; the most the history counts; by how much less for its haste. */
   @location(3) @interpolate(flat) pace: vec4f,
-${b(e,t)&&e!==`edge`?`  /** What was learned goes by how fast the picture moves, too: the cells' part of that, on a face, and the answer's (gussNet.ts). */
+${x(e,t)&&e!==`edge`?`  /** What was learned goes by how fast the picture moves, too: the cells' part of that, on a face, and the answer's (gussNet.ts). */
   @location(4) @interpolate(flat) lean: vec4f,
   @location(9) @interpolate(flat) says: vec4f,
-`:``}${S(e)?`  /** Which square it is, and what is told of it so far (\`stirred\`). */
-  @location(7) @interpolate(flat) stirs: vec2u,
+`:``}${C(e)?`  /** Which square it is. */
+  @location(7) @interpolate(flat) square: u32,
 `:``}}
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> V {
   let t = (${_.indexOf(e)}u * u32(u.squares) + k) * ${v}u;
@@ -242,13 +241,13 @@ ${b(e,t)&&e!==`edge`?`  /** What was learned goes by how fast the picture moves,
   let z = bitcast<f32>(tiles[t + 2u + c.x + 2u * c.y]);
   var o: V;
   o.at = vec4f(p.x * u.texel.x * 2.0 - 1.0, 1.0 - p.y * u.texel.y * 2.0, z, 1.0);
-${x[e]?`  o.was = u.last * vec4f(o.at.xy, 0.0, 1.0);`:`  let was = u.last * vec4f(o.at.xy, z, 1.0);
+${S[e]?`  o.was = u.last * vec4f(o.at.xy, 0.0, 1.0);`:`  let was = u.last * vec4f(o.at.xy, z, 1.0);
   o.uv = was.xy / was.z;
   let over = z * u.over.x + u.over.y;
   o.near = vec3f(over, over / was.z, 1.0 / over);`}
   let own = vec2f(square * 8u);
   let beside = (vec4u(tiles[t + 1u]) >> vec4u(0u, 1u, 2u, 3u)) & vec4u(1u);
-  o.rim = vec4f(max(own - vec2f(beside.xy), vec2f(0.0)) + 1.0, min(own + ${K(7)} + vec2f(beside.zw), u.small - 1.0));
+  o.rim = vec4f(max(own - vec2f(beside.xy), vec2f(0.0)) + 1.0, min(own + ${G(7)} + vec2f(beside.zw), u.small - 1.0));
   o.room = o.rim + vec4f(-0.5, -0.5, 0.4999, 0.4999);
   o.px = p * u.step - u.jitter;
   o.grain = dot(o.px, u.grain) + u.strew;
@@ -258,12 +257,12 @@ ${x[e]?`  o.was = u.last * vec4f(o.at.xy, 0.0, 1.0);`:`  let was = u.last * vec4
   let mw = u.last * vec4f(m.x * u.texel.x * 2.0 - 1.0, 1.0 - m.y * u.texel.y * 2.0, mz, 1.0);
   let gone = (mw.xy / mw.z - m * u.texel) * u.size;
   let went = dot(gone, gone);
-  let calm = exp2(-went * ${K(V.settles*Math.LOG2E)});
-  o.pace = vec4f(went, calm, mix(u.cap, ${K(V.still)} * u.share, calm), 1.0 - ${K(V.haste)} * went / (went + ${K(V.hasteAt)}));
-${b(e,t)&&e!==`edge`?`  let pace = paceOf(went);
+  let calm = exp2(-went * ${G(z.settles*Math.LOG2E)});
+  o.pace = vec4f(went, calm, mix(u.cap, ${G(z.still)} * u.share, calm), 1.0 - ${G(z.haste)} * went / (went + ${G(z.hasteAt)}));
+${x(e,t)&&e!==`edge`?`  let pace = paceOf(went);
   o.lean = leanOf(pace);
   o.says = saysOf(pace);
-`:``}${S(e)?`  o.stirs = vec2u(tiles[t], tiles[t + 6u]);
+`:``}${C(e)?`  o.square = tiles[t];
 `:``}  return o;
 }
 
@@ -281,15 +280,16 @@ fn kept(uv: vec2f) -> vec3f {
 fn strewn(grain: f32) -> f32 {
   return fract(52.9829189 * fract(grain)) * ${(1/1023).toFixed(9)} - ${(.5/1023).toFixed(9)};
 }
-${S(e)?`// Says of its square what the next frame's choice is to know (\`stirred\`).
-fn mark(v: V, what: u32) { textureStore(stirred, vec2i(vec2u(v.stirs.x & 0xffffu, v.stirs.x >> 16u)), vec4u(v.stirs.y | what, 0u, 0u, 0u)); }
+${C(e)?`// Says of its square what the next frame's choice is to know (\`STIRRED\`).
+fn mark(v: V, what: u32) { textureStore(stirred, vec2u(v.square & 0xffffu, v.square >> 16u), what, vec4u(1u, 0u, 0u, 0u)); }
 // Where what shows here stood a frame ago if it may move by itself (the small picture's alpha says so) and did: written where it shows, in the
 // picture of the motions. The square is marked for the next frame's choice. (Found out here, where few pixels ask: to look all of the small
 // picture or of the motions over for it beforehand cost a UHD 630 half a millisecond.)
 fn moved(v: V, at: vec2f, here: vec2f) -> vec3f {
   let m = textureLoad(mv, vec2i(at), 0);
   if (m.a <= 0.5 || m.b != u.moves) { return vec3f(0.0); }
-  mark(v, 3u);
+  mark(v, ${y.moved}u);
+  mark(v, ${y.young}u);
   return vec3f(here + vec2f(m.x, -m.y), 1.0);
 }
 // Along the border of a square that rests no sample of this frame may tell of the nearer of two things: its last ones have rested with it. So
@@ -308,7 +308,7 @@ fn stays(v: V, far: f32) -> vec4f {
   let uv = was.xy / was.z;
   if (any(uv != clamp(uv, vec2f(0.0), vec2f(0.99999)))) { return vec4f(0.0); }
   let there = unpack2x16float(textureLoad(known, vec2i(uv * u.size), 0).r & 0x7ff0u).x;
-  return select(vec4f(0.0), vec4f(told(uv), own), abs(there / own - 1.0) < ${K(V.sameWithin)} + ${K(V.sameNear)} / own);
+  return select(vec4f(0.0), vec4f(told(uv), own), abs(there / own - 1.0) < ${G(z.sameWithin)} + ${G(z.sameNear)} / own);
 }
 `:``}// How far off (to 1 %), in the last four bits how many frames.
 fn remember(far: f32, frames: f32) -> u32 { return ((pack2x16float(vec2f(far, 0.0)) + 8u) & 0x7ff0u) | u32(clamp(frames, 1.0, 15.0)); }
@@ -323,7 +323,7 @@ fn finer(uv: vec2f, went: f32) -> vec4f {
   if (went > 1e-4) {
     let p = uv * u.size;
     let f = fract(p - 0.5);
-    let s = ${K(V.cubicLearned)} * f * (1.0 - f);
+    let s = ${G(z.cubicLearned)} * f * (1.0 - f);
     let w = 1.0 + s;
     let c = p - f;
     let lo = c * u.texel - u.texel;
@@ -332,7 +332,7 @@ fn finer(uv: vec2f, went: f32) -> vec4f {
     let round = vec4f(told(vec2f(uv.x, lo.y)).y, told(vec2f(uv.x, hi.y)).y, told(vec2f(lo.x, uv.y)).y, told(vec2f(hi.x, uv.y)).y);
     // What lies beyond on either side, both weighed so that a slope cancels: the cubic takes a share of it away, and the picture
     // shown stands out from it.
-    let beside = mix(round.zx, round.wy, f * ${K(1/3)} + ${K(1/3)});
+    let beside = mix(round.zx, round.wy, f * ${G(1/3)} + ${G(1/3)});
     // (One over 1 - x is 1 + x + x x for the hundredth x is.)
     let k = s.x * s.y;
     bright = clamp((w.x * (own.y * w.y - beside.y * s.y) - beside.x * w.y * s.x) * (1.0 + k + k * k), 0.0, 1.0);
@@ -345,19 +345,19 @@ fn finer(uv: vec2f, went: f32) -> vec4f {
     about = bright - 0.25 * (a.x + a.z + b.x + b.z);
   }
   // (Tint: red and blue less green.)
-  let by = 1.0 / (own.y + ${K(y)});
-  let tint = (own.xz - own.yy) * ((bright + ${K(y)}) * by);
-  return vec4f(tint.x, bright, tint.y, clamp(u.keen * about * clamp(abs(about) * 50.0 * by - 0.5, 0.0, 1.0), ${K(-V.keenMost)}, ${K(V.keenMost)}));
+  let by = 1.0 / (own.y + ${G(b)});
+  let tint = (own.xz - own.yy) * ((bright + ${G(b)}) * by);
+  return vec4f(tint.x, bright, tint.y, clamp(u.keen * about * clamp(abs(about) * 50.0 * by - 0.5, 0.0, 1.0), ${G(-z.keenMost)}, ${G(z.keenMost)}));
 }
 struct O {
   @location(0) shown: vec4f,
   @location(1) past: vec4f,
   @location(2) known: u32,
-${x[e]?`  @builtin(frag_depth) depth: f32,
+${S[e]?`  @builtin(frag_depth) depth: f32,
 `:``}}
 // Where a pixel was, and one over how far off it is and was.
-struct W { uv: vec2f, near: vec3f${x[e]?`, depth: f32`:``} }
-${x[e]?`fn depths(corner: vec2f) -> vec4f { return ${x[e]===`depth`?`textureGather(depth, nearest, corner * u.perSmall)`:`textureGather(0, laid, nearest, corner * u.perSmall)`}; }
+struct W { uv: vec2f, near: vec3f${S[e]?`, depth: f32`:``} }
+${S[e]?`fn depths(corner: vec2f) -> vec4f { return ${S[e]===`depth`?`textureGather(depth, nearest, corner * u.perSmall)`:`textureGather(0, laid, nearest, corner * u.perSmall)`}; }
 fn placed(v: V, px: vec2f, corner: vec2f) -> W {
   // (As the four samples round it have it: straight between them. guss.ts, \`face\`.)
   let z = depths(corner);
@@ -369,15 +369,15 @@ fn placed(v: V, px: vec2f, corner: vec2f) -> W {
   // (Not all of an uneven square need have been in the last picture.)
   return W(min(saturate(was.xy * iw), vec2f(0.99999)), vec3f(over, over * iw, 1.0 / over), d);
 }`:`fn placed(v: V, px: vec2f, corner: vec2f) -> W { return W(v.uv, v.near); }`}
-`,w=()=>`// \`how\`: which of the four beside it were drawn (bits 0 to 3), which are the other sort (4 to 7), whether it wasn't drawn itself
+`,T=()=>`// \`how\`: which of the four beside it were drawn (bits 0 to 3), which are the other sort (4 to 7), whether it wasn't drawn itself
 // (8).
 fn sides(square: vec2u, how: u32) -> vec4f {
   let other = vec4f((vec4u(how) >> vec4u(4u, 5u, 6u, 7u)) & vec4u(1u)) * select(0.4999, -0.4999, (how & 256u) != 0u);
-  let first = vec2f(square) * ${K(8)};
+  let first = vec2f(square) * ${G(8)};
   // (Over two of the large picture's pixels: \`step\` is \`small\` over \`size\`. Direct3D keeps a quotient a quotient, which costs this card eight sums.)
-  let at = 2.0 * floor((vec4f(first, first + ${K(8)}) + u.jitter.xyxy) * (0.5 * u.size.xyxy * u.perSmall.xyxy) + 0.5 + vec4f(-other.xy, other.zw));
-  return select(select(at, vec4f(0.0), vec4<bool>(square == vec2u(0u), vec2<bool>(false))), u.size.xyxy, vec4<bool>(vec2<bool>(false), first + ${K(8)} >= u.small));
-}`,T=e=>`  let w = placed(v, px, corner);
+  let at = 2.0 * floor((vec4f(first, first + ${G(8)}) + u.jitter.xyxy) * (0.5 * u.size.xyxy * u.perSmall.xyxy) + 0.5 + vec4f(-other.xy, other.zw));
+  return select(select(at, vec4f(0.0), vec4<bool>(square == vec2u(0u), vec2<bool>(false))), u.size.xyxy, vec4<bool>(vec2<bool>(false), first + ${G(8)} >= u.small));
+}`,E=e=>`  let w = placed(v, px, corner);
   var uv = w.uv;
   var strides = false;
   var went = v.pace.x;
@@ -387,7 +387,7 @@ fn sides(square: vec2u, how: u32) -> vec4f {
     let to = moved(v, n, here);
     if (to.z > 0.0) {
       let own = (to.xy - uv) * u.size;
-      strides = dot(own, own) > ${K(V.stride)};
+      strides = dot(own, own) > ${G(z.stride)};
       uv = clamp(to.xy, vec2f(0.0), vec2f(0.99999));
       gone = any(uv != to.xy);
       let way = (to.xy - here) * u.size;
@@ -402,10 +402,10 @@ fn sides(square: vec2u, how: u32) -> vec4f {
   let far = stored * w.near.y;
   var stood = 3.0;
   var away = w.near.z;
-  if (abs(far - 1.0) > ${K(V.sameWithin)} + ${K(V.sameNear)} * w.near.x && !strides) {
+  if (abs(far - 1.0) > ${G(z.sameWithin)} + ${G(z.sameNear)} * w.near.x && !strides) {
     // Another thing than is here. Can the view's own movement have brought this out? If not, a wire or a slat that the frame's samples fell beside.
     let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / max(stored, 0.05) - w.near.y);
-    if (age > 1.5 && stored > 0.0 && dot(slip, slip) < ${K(V.slip)}) {
+    if (age > 1.5 && stored > 0.0 && dot(slip, slip) < ${G(z.slip)}) {
       stood = 1.0;
       if (far < 1.0) {
         away *= far;
@@ -415,12 +415,12 @@ fn sides(square: vec2u, how: u32) -> vec4f {
       age = 0.0;
     }
   }
-`,E=e=>`  let z = depths(corner);
+`,D=e=>`  let z = depths(corner);
   let z2 = depths(across);
   let front = min(least(z), least(z2));
   let behind = max(most(z), most(z2));
   let over = vec2f(front, behind) * u.over.x + u.over.y;
-  let edge = over.x > over.y * ${K(V.apart)};
+  let edge = over.x > over.y * ${G(z.apart)};
   // On a face the depth right at the pixel, beside an edge the nearer thing's. (The large picture's: the nearest sample's there.)
   let t = saturate(px - corner + 0.5);
   let which = n - corner + 1.0;
@@ -441,7 +441,7 @@ fn sides(square: vec2u, how: u32) -> vec4f {
       let to = moved(v, at, here);
       if (to.z > 0.0) {
         let own = (to.xy - uv) * u.size;
-        strides = dot(own, own) > ${K(V.stride)};
+        strides = dot(own, own) > ${G(z.stride)};
         uv = to.xy;
       }
     }
@@ -460,11 +460,11 @@ fn sides(square: vec2u, how: u32) -> vec4f {
     // As far off as one of the two things that show here would have been?
     let far = stored * iw;
     let share = abs(over * far - 1.0);
-    // (Grass, which moves and tells nobody how: guss.ts.)
-    if (${ge(`sample.a`)}) { age = min(age, max(${K(V.sways)} * w.near.z, 1.0)); }
-    if (!strides && min(share.x, share.y) >= ${K(V.sameWithin)} + ${K(V.sameNear)} * over.x) {
+${e.kinds?`    // (Grass, which moves and tells nobody how: guss.ts.)
+    if (${be(`sample.a`)}) { age = min(age, max(${G(z.sways)} * w.near.z, 1.0)); }
+`:``}    if (!strides && min(share.x, share.y) >= ${G(z.sameWithin)} + ${G(z.sameNear)} * over.x) {
       let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / far - over.x) * iw;
-      if (age > 1.5 && dot(slip, slip) < ${K(V.slip)}) {
+      if (age > 1.5 && dot(slip, slip) < ${G(z.slip)}) {
         stood = 1.0;
         if (far * over.x < 1.0) {
           away = far;
@@ -475,7 +475,7 @@ fn sides(square: vec2u, how: u32) -> vec4f {
       }
     }
   }
-`,D=(e,t)=>`
+`,O=(e,t)=>`
 @fragment fn fs(v: V) -> O {
   var o: O;
   let px = v.px;
@@ -500,7 +500,7 @@ fn sides(square: vec2u, how: u32) -> vec4f {
   let beyond = out > 0.5;
   let lo = select(min(least(ga), least(gb)), 0.0, beyond);
   let hi = select(max(most(ga), most(gb)), 1.0, beyond);
-${e===`edge`?E(t):T(t)}  // Come out from behind something: nothing of the history is of this.
+${e===`edge`?D(t):E(t)}  // Come out from behind something: nothing of the history is of this.
   if (age <= 0.0) {
     own = textureSampleLevel(color, linear, within * u.perSmall, 0.0).rgb;
     let still = stays(v, away);
@@ -511,39 +511,39 @@ ${e===`edge`?E(t):T(t)}  // Come out from behind something: nothing of the histo
   }
   var c = own;
   var relief = 0.0;
-  let rich = hi - lo > ${K(V.busy)} * hi;
+  let rich = hi - lo > ${G(z.busy)} * hi;
   if (age > 0.0) {
     var h: vec4f;
     if (rich) { h = finer(uv, went); } else { let there = kept(uv); h = vec4f(there.x - there.y, there.y, there.z - there.y, 0.0); }
-${e===`edge`?`    let calm = select(exp2(-went * ${K(V.settles*Math.LOG2E)}), 0.0, edge);
-    let cap = mix(u.cap, ${K(V.still)} * u.share, calm);
-    let slow = ${K(1-V.haste)} + ${K(V.haste*V.hasteAt)} * (1.0 / (went + ${K(V.hasteAt)}));
+${e===`edge`?`    let calm = select(exp2(-went * ${G(z.settles*Math.LOG2E)}), 0.0, edge);
+    let cap = mix(u.cap, ${G(z.still)} * u.share, calm);
+    let slow = ${G(1-z.haste)} + ${G(z.haste*z.hasteAt)} * (1.0 / (went + ${G(z.hasteAt)}));
 `:`    // (The whole square's, but where something moves by itself.)
     var calm = v.pace.y;
     var cap = v.pace.z;
     var slow = v.pace.w;
     if (went != v.pace.x) {
-      calm = exp2(-went * ${K(V.settles*Math.LOG2E)});
-      cap = mix(u.cap, ${K(V.still)} * u.share, calm);
-      slow = ${K(1-V.haste)} + ${K(V.haste*V.hasteAt)} * (1.0 / (went + ${K(V.hasteAt)}));
+      calm = exp2(-went * ${G(z.settles*Math.LOG2E)});
+      cap = mix(u.cap, ${G(z.still)} * u.share, calm);
+      slow = ${G(1-z.haste)} + ${G(z.haste*z.hasteAt)} * (1.0 / (went + ${G(z.hasteAt)}));
     }
 `}    let g1 = clamp(h.y, lo, hi);
     let gap = abs(h.y - g1);
     var trust = 0.0;
     let bright = 1.0 / (hi + 0.01);
-    if (gap > ${K(V.off)} * hi) {
+    if (gap > ${G(z.off)} * hi) {
       let by = gap * bright;
       if (strides) {
         // (Its own light changes from step to step.)
-        age *= 1.0 - ${K(V.forget)} * min(${K(1/V.forgetAt)} * by, 1.0);
+        age *= 1.0 - ${G(z.forget)} * min(${G(1/z.forgetAt)} * by, 1.0);
       } else {
-      if (stood > 2.0) { age = min(age, 15.0 - 14.0 * saturate((by - ${K(V.light)}) * ${K(1/(V.lightAll-V.light))})); }
-      trust = ${K(V.trust)} - by * ${K(V.trust/V.trustWithin)} + ${K(V.calmTrust)} * calm;
+      if (stood > 2.0) { age = min(age, 15.0 - 14.0 * saturate((by - ${G(z.light)}) * ${G(1/(z.lightAll-z.light))})); }
+      trust = ${G(z.trust)} - by * ${G(z.trust/z.trustWithin)} + ${G(z.calmTrust)} * calm;
       }
     }
-    var held = min(select(age, ${K(V.still)}, age > 14.5) * u.share, cap) * slow;
+    var held = min(select(age, ${G(z.still)}, age > 14.5) * u.share, cap) * slow;
     let inside = saturate(u.reach.x - abs(off - 0.5) * u.reach.y);
-    let young = saturate(1.0 - age * ${K(1/V.grown)});
+    let young = saturate(1.0 - age * ${G(1/z.grown)});
     var say = select(mix(inside.x * inside.y, 0.5, young), 0.0, beyond);
     var between = young;
 ${t.learned?`    if (rich && calm < 0.99 && !strides && !beyond) {
@@ -570,12 +570,12 @@ ${e===`edge`?`      let pace = paceOf(went);
 `:``}    relief = h.w * (1.0 - young);
     var g2 = mix(g1, h.y, saturate(trust));
     let tint = own.xz - own.yy;
-    let wide = (hi - lo) * ${K(V.tintWide)} + ${K(V.tint)};
+    let wide = (hi - lo) * ${G(z.tintWide)} + ${G(z.tint)};
     var ht = h.xz;
-${V.back>0?`    if (rich && age > 3.5 && !strides && !beyond) {
+${z.back>0?`    if (rich && age > 3.5 && !strides && !beyond) {
       // The sample didn't fall on the pixel but beside it: what the history has there is held against it (guss.ts, \`back\`).
-      let amends = clamp((h.y - told(uv + (0.5 - off) * u.perSmall).y) * ${K(V.back)}, lo - hi, hi - lo) * say * (1.0 / (max(held, 0.1) * (h.y + ${K(y)})));
-      g2 += amends * (h.y + ${K(y)});
+      let amends = clamp((h.y - told(uv + (0.5 - off) * u.perSmall).y) * ${G(z.back)}, lo - hi, hi - lo) * say * (1.0 / (max(held, 0.1) * (h.y + ${G(b)})));
+      g2 += amends * (h.y + ${G(b)});
       ht += ht * amends;
     }
 `:``}    // The mean of the two by what each counts, as the sample and so much of the way from it to the history. (A quotient costs this card
@@ -586,18 +586,18 @@ ${V.back>0?`    if (rich && age > 3.5 && !strides && !beyond) {
     // (As bright as it is between the samples, its tint the nearest one's.)
     c += (amid - own.y) * select(between * (1.0 - counts), 0.0, out > 0.0);
     c += vec3f(way.x + rise, rise, way.y + rise) * counts;
-    if (!beyond) { age += select(1.0, ${K(1-(t.learned?V.missLearned:V.miss))}, stood < 1.0); }
+    if (!beyond) { age += select(1.0, ${G(1-(t.learned?z.missLearned:z.miss))}, stood < 1.0); }
   }
   o.known = remember(away, age) | select(0u, 0x8000u, strides);
   // Too young to go on from: its square is not to rest in the next frame. (Asked of one place of a square, its age missed the strip a
   // soldier had just left, and his trail grew by a seventh.)
-  if (age < ${K(V.trusted)} && (!beyond || age <= 0.0)) { mark(v, select(2u, 3u, strides)); }
+  if (age < ${G(z.trusted)} && (!beyond || age <= 0.0)) { mark(v, ${y.young}u); }
   o.shown = vec4f(c + relief, 1.0);
-  o.past = vec4f(c + strew, 0.0);${x[e]?`
+  o.past = vec4f(c + strew, 0.0);${S[e]?`
   o.depth = w.depth;`:``}
   return o;
-}`,O=(e,t,n,r)=>`    let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / max(${t}, 0.05) - ${e}.y);
-    if (age > 1.5 && ${t} > 0.0 && dot(slip, slip) < ${K(V.slip)}) {
+}`,k=(e,t,n,r)=>`    let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / max(${t}, 0.05) - ${e}.y);
+    if (age > 1.5 && ${t} > 0.0 && dot(slip, slip) < ${G(z.slip)}) {
       if (${n} < 1.0) {
         away *= ${n};
 ${r.holds===!1?`        age -= 1.0;
@@ -605,10 +605,10 @@ ${r.holds===!1?`        age -= 1.0;
     } else {
       age = 1.0;
     }
-`,k=(e,t)=>`
+`,ee=(e,t)=>`
 @fragment fn fs(v: V) -> O {
   var o: O;
-${x[e]?`  let px = v.px;
+${S[e]?`  let px = v.px;
   let w = placed(v, px, clamp(floor(px + 0.5), v.rim.xy, v.rim.zw));`:`  let w = placed(v, vec2f(0.0), vec2f(0.0));`}
   let uv = w.uv;
   let there = vec2i(uv * u.size);
@@ -619,14 +619,14 @@ ${x[e]?`  let px = v.px;
   let far = stored * w.near.y;
   var age = f32(bits & 15u);
   var away = w.near.z;
-  if (abs(far - 1.0) > ${K(V.sameWithin)} + ${K(V.sameNear)} * w.near.x) {
-${O(`w.near`,`stored`,`far`,t)}  }
+  if (abs(far - 1.0) > ${G(z.sameWithin)} + ${G(z.sameNear)} * w.near.x) {
+${k(`w.near`,`stored`,`far`,t)}  }
   o.known = remember(away, age);
   o.shown = vec4f(c + h.w, 1.0);
-  o.past = vec4f(c + strewn(v.grain), rested + ${K(1/3)});${x[e]?`
+  o.past = vec4f(c + strewn(v.grain), rested + ${G(1/3)});${S[e]?`
   o.depth = w.depth;`:``}
   return o;
-}`,ee=e=>`
+}`,te=e=>`
 @fragment fn fs(v: V) -> O {
   var o: O;
   let px = v.px;
@@ -637,7 +637,7 @@ ${O(`w.near`,`stored`,`far`,t)}  }
   let z2 = depths(clamp(2.0 * n + 1.0 - corner, v.rim.xy, v.rim.zw));
   let front = min(least(z), least(z2));
   let over = vec2f(front, max(most(z), most(z2))) * u.over.x + u.over.y;
-  let edge = over.x > over.y * ${K(V.apart)};
+  let edge = over.x > over.y * ${G(z.apart)};
   let t = saturate(px - corner + 0.5);
   let which = n - corner + 1.0;
   let row = select(z.wz, z.xy, which.y > 0.5);
@@ -656,13 +656,13 @@ ${O(`w.near`,`stored`,`far`,t)}  }
   let share = abs(over * stored * iw - 1.0);
   var age = f32(bits & 15u);
   var away = near.z;
-  if (min(share.x, share.y) > ${K(V.sameWithin)} + ${K(V.sameNear)} * over.x) {
-${O(`near`,`stored`,`(stored * near.y)`,e)}  }
+  if (min(share.x, share.y) > ${G(z.sameWithin)} + ${G(z.sameNear)} * over.x) {
+${k(`near`,`stored`,`(stored * near.y)`,e)}  }
   o.known = remember(away, age);
   o.shown = vec4f(c + h.w, 1.0);
-  o.past = vec4f(c + strewn(v.grain), rested + ${K(1/3)});
+  o.past = vec4f(c + strewn(v.grain), rested + ${G(1/3)});
   return o;
-}`,te=()=>`
+}`,ne=()=>`
 @fragment fn fs(v: V) -> O {
   var o: O;
   let uv = v.uv;
@@ -670,7 +670,7 @@ ${O(`near`,`stored`,`(stored * near.y)`,e)}  }
   let stored = unpack2x16float(bits & 0x7ff0u).x;
   let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / max(stored, 0.05) - v.near.y);
   var c: vec3f;
-  if (stored * v.near.y < 0.9 && (bits & 15u) > 1u && bits < 0x8000u && dot(slip, slip) < ${K(V.slip)}) {
+  if (stored * v.near.y < 0.9 && (bits & 15u) > 1u && bits < 0x8000u && dot(slip, slip) < ${G(z.slip)}) {
     c = told(uv);
     o.known = remember(stored * v.near.y * v.near.z, f32(bits & 15u) - 1.0);
   } else {
@@ -680,7 +680,7 @@ ${O(`near`,`stored`,`(stored * near.y)`,e)}  }
   o.shown = vec4f(c, 1.0);
   o.past = vec4f(c + strewn(v.grain), 0.0);
   return o;
-}`,ne=()=>`
+}`,re=()=>`
 struct G {
   @location(0) shown: vec4f,
   @location(1) past: vec4f,
@@ -703,13 +703,13 @@ fn depthAt(far: f32) -> f32 { return clamp((1.0 / far - u.over.y) / u.over.x, 0.
   o.known = there & 0x7fffu;
   o.depth = z;
   return o;
-}`,re=e=>ve(e).replace(`@vertex fn vs(@builtin(vertex_index) i: u32) -> V {`,`@group(0) @binding(10) var<storage, read> tiles: array<u32>;
-${w()}
+}`,ie=e=>xe(e).replace(`@vertex fn vs(@builtin(vertex_index) i: u32) -> V {`,`@group(0) @binding(10) var<storage, read> tiles: array<u32>;
+${T()}
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> V {
   let t = (${_.indexOf(`rest`)}u * u32(u.squares) + k) * ${v}u;
   let s = sides(vec2u(tiles[t] & 0xffffu, tiles[t] >> 16u), tiles[t + 1u]);
-  let e = select(s.xy, s.zw, vec2u(i & 1u, i >> 1u) == vec2u(1u)) * u.texel;`).replace(`let p = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0);`,`let p = vec2f(e.x * 2.0 - 1.0, 1.0 - e.y * 2.0);`);function ie(e,t){return e===`rest`?re(t):C(e,t)+{face:()=>D(e,t),bumpy:()=>D(e,t),edge:()=>D(e,t),on:()=>k(e,t),onBumpy:()=>k(e,t),onEdge:()=>ee(t),sky:te,gun:ne}[e]()}var ae=(e=!0,t=!0)=>`
-${q}
+  let e = select(s.xy, s.zw, vec2u(i & 1u, i >> 1u) == vec2u(1u)) * u.texel;`).replace(`let p = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0);`,`let p = vec2f(e.x * 2.0 - 1.0, 1.0 - e.y * 2.0);`);function ae(e,t){return e===`rest`?ie(t):w(e,t)+{face:()=>O(e,t),bumpy:()=>O(e,t),edge:()=>O(e,t),on:()=>ee(e,t),onBumpy:()=>ee(e,t),onEdge:()=>te(t),sky:ne,gun:re}[e]()}var oe=(e=!0,t=!0)=>`
+${K}
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var mv: texture_2d<f32>;
 @group(0) @binding(2) var depth: texture_depth_2d;
@@ -717,10 +717,10 @@ ${q}
 @group(0) @binding(4) var nearest: sampler;
 @group(0) @binding(5) var<storage, read_write> args: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> tiles: array<u32>;
-@group(0) @binding(7) var stirred: texture_storage_2d<r32uint, write>;
+@group(0) @binding(7) var stirred: texture_storage_2d_array<r32uint, write>;
 @group(0) @binding(8) var chosen: texture_2d<u32>;
 @group(0) @binding(9) var color: texture_2d<f32>;
-${w()}
+${T()}
 fn least(v: vec4f) -> f32 { return min(min(v.x, v.y), min(v.z, v.w)); }
 fn most(v: vec4f) -> f32 { return max(max(v.x, v.y), max(v.z, v.w)); }
 /** Whether what shows at a pixel of the large picture, so deep, was in the last one. */
@@ -729,11 +729,14 @@ fn lay(at: vec2f, z: f32) -> bool {
   return was.z > 0.0 && all(was.xy >= vec2f(0.0)) && all(was.xy < vec2f(was.z));
 }
 
-struct Found { kind: u32, how: u32, level: vec4f, tells: u32 }
+struct Found { kind: u32, how: u32, level: vec4f, tells: u32, moved: u32 }
 @compute @workgroup_size(4, 4) fn sort(@builtin(global_invocation_id) id: vec3u) {
-  if (any(id.xy >= vec2u(ceil(u.small * ${K(1/8)})))) { return; }
+  if (any(id.xy >= vec2u(ceil(u.small * ${G(1/8)})))) { return; }
   let a = find(id.xy);
-  textureStore(stirred, vec2i(id.xy), vec4u(a.tells, 0u, 0u, 0u));
+  // (The marks begin anew: the pixels set them after this.)
+  textureStore(stirred, id.xy, ${y.tells}u, vec4u(a.tells, 0u, 0u, 0u));
+  textureStore(stirred, id.xy, ${y.moved}u, vec4u(a.moved, 0u, 0u, 0u));
+  textureStore(stirred, id.xy, ${y.young}u, vec4u(0u));
   let t = (a.kind * u32(u.squares) + atomicAdd(&args[a.kind * 4u + 1u], 1u)) * ${v}u;
   tiles[t] = id.x | (id.y << 16u);
   tiles[t + 1u] = a.how;
@@ -741,7 +744,6 @@ struct Found { kind: u32, how: u32, level: vec4f, tells: u32 }
   tiles[t + 3u] = bitcast<u32>(a.level.y);
   tiles[t + 4u] = bitcast<u32>(a.level.z);
   tiles[t + 5u] = bitcast<u32>(a.level.w);
-  tiles[t + 6u] = a.tells;
 }
 
 fn find(square: vec2u) -> Found {
@@ -767,15 +769,15 @@ fn find(square: vec2u) -> Found {
   // So what counts is its own samples and one more to every side whose square may be asked; to the others the outer fours are moved in
   // by one, over its own. All of them are of one picture then: the world's depth, or what was laid aside.
   let first = o + 1.0 - vec2f(drawn.xy);
-  let last = o + ${K(7)} + vec2f(drawn.zw);
+  let last = o + ${G(7)} + vec2f(drawn.zw);
   // How far off it is at four places inside it: that makes a plane.
   let in0 = (o + 1.0) * ps;
-  let in1 = (o + ${K(7)}) * ps;
+  let in1 = (o + ${G(7)}) * ps;
   var z: vec4f;
   if (left) {
-    z = vec4f(${oe(`textureGather(0, laid, nearest, `)});
+    z = vec4f(${se(`textureGather(0, laid, nearest, `)});
   } else {
-    z = vec4f(${oe(`textureGather(depth, nearest, `)});
+    z = vec4f(${se(`textureGather(depth, nearest, `)});
   }
   let across = (z.y - z.x) * ${(1/6).toFixed(9)};
   let down = (z.z - z.x) * ${(1/6).toFixed(9)};
@@ -798,35 +800,35 @@ ${t?`  // How far one of its own four fours in a row stands before what shows to
 ${[0,1,2,3].map(e=>`  var before${e} = vec2f(1.0, 0.0);`).join(`
 `)}
 ${[0,1,2,3,4].map(e=>`  {
-    let row = ${e===0?`first.y`:e===4?`last.y`:`o.y + ${K(e*2)}`};
+    let row = ${e===0?`first.y`:e===4?`last.y`:`o.y + ${G(e*2)}`};
 ${A(e=>`    var z${e}: vec4f;`)}
     if (left) {
-${A(e=>`      z${e} = textureGather(0, laid, nearest, vec2f(${j(e)}, row) * ps);`)}
+${A(e=>`      z${e} = textureGather(0, laid, nearest, vec2f(${ue(e)}, row) * ps);`)}
     } else {
-${A(e=>`      z${e} = textureGather(depth, nearest, vec2f(${j(e)}, row) * ps);`)}
+${A(e=>`      z${e} = textureGather(depth, nearest, vec2f(${ue(e)}, row) * ps);`)}
     }
     // The plane along the two rows of pixels.
-    let py = ${e===0||e===4?`row - o.y - vec2f(0.5, 1.5)`:`vec2f(${K(e*2-.5)}, ${K(e*2-1.5)})`};
+    let py = ${e===0||e===4?`row - o.y - vec2f(0.5, 1.5)`:`vec2f(${G(e*2-.5)}, ${G(e*2-1.5)})`};
     let from0 = z.x + py * down;
     let slope = across + py * twist;
-${A(e=>`    let on${e} = from0.xxyy + slope.xxyy * ${e===0||e===4?`(${j(e)} - o.x - vec4f(1.5, 0.5, 0.5, 1.5))`:`vec4f(${K(e*2-1.5)}, ${K(e*2-.5)}, ${K(e*2-.5)}, ${K(e*2-1.5)})`};
-    off = max(off, most(abs(z${e} - on${e}) + ${K(M)} * on${e}));
+${A(e=>`    let on${e} = from0.xxyy + slope.xxyy * ${e===0||e===4?`(${ue(e)} - o.x - vec4f(1.5, 0.5, 0.5, 1.5))`:`vec4f(${G(e*2-1.5)}, ${G(e*2-.5)}, ${G(e*2-.5)}, ${G(e*2-1.5)})`};
+    off = max(off, most(abs(z${e} - on${e}) + ${G(de)} * on${e}));
     let e${e} = vec2f(least(z${e}), most(z${e}));`)}
     // Whatever a pixel asks round its nearest sample lies in two fours by two.
 ${[0,1,2,3].map(t=>`    let p${t} = vec2f(min(e${t}.x, e${t+1}.x), max(e${t}.y, e${t+1}.y));
-${e>0?`    beside = max(beside, ${K(V.apart)} * max(p${t}.y, before${t}.y) - min(p${t}.x, before${t}.x));\n`:``}    before${t} = p${t};`).join(`
+${e>0?`    beside = max(beside, ${G(z.apart)} * max(p${t}.y, before${t}.y) - min(p${t}.x, before${t}.x));\n`:``}    before${t} = p${t};`).join(`
 `)}
-${t?se(e):``}    nearestOf = min(nearestOf, min(min(p0.x, p2.x), p3.x));
+${t?ce(e):``}    nearestOf = min(nearestOf, min(min(p0.x, p2.x), p3.x));
     farthestOf = max(farthestOf, max(max(p0.y, p2.y), p3.y));
   }`).join(`
 `)}
-${t?`  slim = max(slim, ${K(V.thin)} * min(above, lower) - lately);
+${t?`  slim = max(slim, ${G(z.thin)} * min(above, lower) - lately);
 `:``}  let unit = u.over.y / -u.over.x;
-  let plane = off <= ${K(M)} * unit;
+  let plane = off <= ${G(de)} * unit;
   // (A plane that runs far off within a square, a road under the horizon, is one thing all the same. But how far off it is isn't
   // straight across the square then: that is worked out pixel by pixel.)
-  let whole = plane || beside <= ${K(V.apart-1)} * unit;
-  let level = plane && ${K(le)} * farthestOf - nearestOf <= ${K(le-1)} * unit;
+  let whole = plane || beside <= ${G(z.apart-1)} * unit;
+  let level = plane && ${G(fe)} * farthestOf - nearestOf <= ${G(fe-1)} * unit;
   // The depth at its corners in the large picture; does all of it come from inside the last one?
   let e = sides(square, how);
   let begins = (e.xy * u.step - u.jitter) - (o + 1.0);
@@ -838,42 +840,42 @@ ${t?`  slim = max(slim, ${K(V.thin)} * min(above, lower) - lately);
   var kind = ${_.indexOf(`rest`)}u;
   if (u.keep > 0.0) {
     // (Squares all of which lie behind the gun were laid aside like the others.)
-    if (farthestOf < ${K(U)}) { kind = ${_.indexOf(`gun`)}u; }
-    else if (nearestOf >= ${K(U)}) {
+    if (farthestOf < ${G(V)}) { kind = ${_.indexOf(`gun`)}u; }
+    else if (nearestOf >= ${G(V)}) {
       if (!whole || !inside) { kind = select(${_.indexOf(`edge`)}u, ${_.indexOf(`onEdge`)}u, left); }
       else if (!level) { kind = select(${_.indexOf(`bumpy`)}u, ${_.indexOf(`onBumpy`)}u, left); }
       else { kind = select(select(${_.indexOf(`face`)}u, ${_.indexOf(`sky`)}u, least(z) == 1.0), ${_.indexOf(`on`)}u, left); }
     }
   }
-  // What the next frame's choice goes by (\`stirred\`), so that it needn't walk over the large pictures for it: bit 0, something moved by
-  // itself here, bit 1, some of it is too young to go on from (set by the pixels that find it so: \`mark\`; where both are, whoever comes
-  // last has the word), bit 2, something thin stands before what is behind it; 8 to 15, by how much what shows lies off one plane at the most, in one over
+  // What the next frame's choice goes by (\`STIRRED\`), so that it needn't walk over the large pictures for it: bit 0, something thin stands
+  // before what is behind it; 8 to 15, by how much what shows lies off one plane at the most, in one over
   // metres, eight steps to a doubling; 16 to 23 and 24 to 31, one over how far off the nearest and the farthest are, sixteen steps to one.
-  let uneven = max(off - ${K(M)} * nearestOf, 0.0) * -u.over.x;
+  let uneven = max(off - ${G(de)} * nearestOf, 0.0) * -u.over.x;
   let steps = clamp(vec3f(log2(max(uneven, 1e-6)) * 8.0 + 160.0, log2(max(vec2f(nearestOf, farthestOf) * u.over.x + u.over.y, vec2f(1e-4))) * 16.0 + 176.0), vec3f(0.0), vec3f(255.0));
-  var tells = ${t?`select(0u, 4u, most(slim) > ${K(V.thin-1)} * unit && nearestOf >= ${K(U)}) | `:``}(u32(steps.x) << 8u) | (u32(steps.y) << 16u) | (u32(steps.z) << 24u);
+  let tells = ${t?`select(0u, 1u, most(slim) > ${G(z.thin-1)} * unit && nearestOf >= ${G(V)}) | `:``}(u32(steps.x) << 8u) | (u32(steps.y) << 16u) | (u32(steps.z) << 24u);
   // (Where the gun's edge is, guss.ts's own shader draws, which marks nothing: there it is looked for here.)
+  var moved = 0u;
   if (kind == ${_.indexOf(`rest`)}u && u.moves > 0.0) {
     var mover = false;
-${[0,1,2,3,4].map(t=>A(n=>`    if (${e?`most(textureGather(3, color, nearest, ${ce(n,t)})) > 0.5 && `:``}!mover) { mover = any(textureGather(2, mv, nearest, ${ce(n,t)}) == vec4f(u.moves)); }`)).join(`
+${[0,1,2,3,4].map(t=>A(n=>`    if (${e?`most(textureGather(3, color, nearest, ${le(n,t)})) > 0.5 && `:``}!mover) { mover = any(textureGather(2, mv, nearest, ${le(n,t)}) == vec4f(u.moves)); }`)).join(`
 `)}
-    if (mover) { tells |= 1u; }
+    moved = u32(mover);
   }
-  return Found(kind, dot(vec4u(drawn), vec4u(1u, 2u, 4u, 8u)) | how, cz, tells);
+  return Found(kind, dot(vec4u(drawn), vec4u(1u, 2u, 4u, 8u)) | how, cz, tells, moved);
 }
-`,oe=e=>[`in0`,`vec2f(in1.x, in0.y)`,`vec2f(in0.x, in1.y)`,`in1`].map(t=>`dot(${e}${t}), vec4f(0.25))`).join(`, `),A=e=>[0,1,2,3,4].map(e).join(`
-`),se=e=>`    let upper = min(vec4f(z0.z, z1.z, z2.z, z3.z), vec4f(z1.w, z2.w, z3.w, z4.w));
+`,se=e=>[`in0`,`vec2f(in1.x, in0.y)`,`vec2f(in0.x, in1.y)`,`in1`].map(t=>`dot(${e}${t}), vec4f(0.25))`).join(`, `),A=e=>[0,1,2,3,4].map(e).join(`
+`),ce=e=>`    let upper = min(vec4f(z0.z, z1.z, z2.z, z3.z), vec4f(z1.w, z2.w, z3.w, z4.w));
 ${e===0?`    above = upper;
 `:`    let own = min(lower, upper);
     let ends = min(rim, vec2f(z0.w, z4.z));
-    slim = max(slim, ${K(V.thin)} * min(vec4f(ends.x, own.xyz), vec4f(own.yzw, ends.y)) - own);
-${e>1?`    slim = max(slim, ${K(V.thin)} * min(above, own) - lately);
+    slim = max(slim, ${G(z.thin)} * min(vec4f(ends.x, own.xyz), vec4f(own.yzw, ends.y)) - own);
+${e>1?`    slim = max(slim, ${G(z.thin)} * min(above, own) - lately);
     above = lately;
 `:``}    lately = own;
 `}    lower = min(vec4f(z0.y, z1.y, z2.y, z3.y), vec4f(z1.x, z2.x, z3.x, z4.x));
     rim = vec2f(z0.x, z4.y);
-`,ce=(e,t)=>`(o + vec2f(${K(e*2)}, ${K(t*2)})) * ps`,j=e=>e===0?`first.x`:e===4?`last.x`:`o.x + ${K(e*2)}`,M=.006,le=1.25,ue=()=>`
-${q}
+`,le=(e,t)=>`(o + vec2f(${G(e*2)}, ${G(t*2)})) * ps`,ue=e=>e===0?`first.x`:e===4?`last.x`:`o.x + ${G(e*2)}`,de=.006,fe=1.25,pe=()=>`
+${K}
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var depth: texture_depth_2d;
 @group(0) @binding(2) var known: texture_2d<u32>;
@@ -912,25 +914,25 @@ fn z(at: vec2f) -> vec4f { return textureGather(depth, nearest, at * u.perSmall)
     let zd = select(b[x], own[2u + x], y == 0u);
     let front = least(q);
     // (The gun's: nothing is drawn there anyway. Its edge is.)
-    if (most(q) < ${K(U)}) { continue; }
+    if (most(q) < ${G(V)}) { continue; }
     let wide = min(zl, zr) * u.over.x + u.over.y;
     let high = min(zu, zd) * u.over.x + u.over.y;
-    if (any(((q * u.over.x + u.over.y) * ${K(1/V.thin)} > min(wide, high)) & (q >= vec4f(${K(U)})))) { need = 1u; }
+    if (any(((q * u.over.x + u.over.y) * ${G(1/z.thin)} > min(wide, high)) & (q >= vec4f(${G(V)})))) { need = 1u; }
     let uv = (o + vec2f(f32(x), f32(y)) * 2.0 + u.jitter) * u.perSmall;
     let was = u.last * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, front, 1.0);
     let at = was.xy / was.z;
     let held = clamp(at, vec2f(0.0), vec2f(0.99999));
     let there = vec2i(held * u.size);
     let gone = (at - uv) * u.size;
-    if (dot(gone, gone) >= ${K(V.stands)}) { goes = 1u; }
+    if (dot(gone, gone) >= ${G(z.stands)}) { goes = 1u; }
     let bits = textureLoad(known, there, 0).r;
     // (What was kept there is the nearest thing round it, or what lies behind that.)
     let over = vec3f(front, most(q), min(front, min(least(min(zl, zr)), least(min(zu, zd))))) * u.over.x + u.over.y;
     let far = max(unpack2x16float(bits & 0x7ff0u).x, 0.05);
     let off = abs(over * far / was.z - 1.0);
-    var same = min(off.x, min(off.y, off.z)) < ${K(V.sameWithin)} + ${K(V.sameNear)} * over.x && (bits & 15u) >= ${V.trusted}u && bits < 0x8000u;
+    var same = min(off.x, min(off.y, off.z)) < ${G(z.sameWithin)} + ${G(z.sameNear)} * over.x && (bits & 15u) >= ${z.trusted}u && bits < 0x8000u;
     if (front == 1.0) { same = far * over.x > 0.9; }
-    if (!same || front < ${K(U)} || was.z <= 0.0 || any(at != clamp(at, vec2f(0.0), vec2f(1.0)))) { out += 1u; }
+    if (!same || front < ${G(V)} || was.z <= 0.0 || any(at != clamp(at, vec2f(0.0), vec2f(1.0)))) { out += 1u; }
     let shown = textureGather(1, past, nearest, held);
     rough += most(shown) - least(shown);
     bright += dot(shown, vec4f(0.25));
@@ -938,20 +940,20 @@ fn z(at: vec2f) -> vec4f { return textureGather(depth, nearest, at * u.perSmall)
   }
   textureStore(felt, vec2i(id.xy), vec4u(out | (need << 3u) | (goes << 4u) | (without << 5u) | sky | (u32(rough * 1023.0 + 0.5) << 8u) | (u32(bright * 1023.0 + 0.5) << 20u), 0u, 0u, 0u));
 }
-`,de=()=>`
-${q}
+`,me=()=>`
+${K}
 struct Args { corners: u32, squares: atomic<u32>, first: u32, base: u32 }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var depth: texture_depth_2d;
 @group(0) @binding(2) var felt: texture_2d<u32>;
-@group(0) @binding(3) var stirred: texture_2d<u32>;
+@group(0) @binding(3) var stirred: texture_2d_array<u32>;
 @group(0) @binding(4) var nearest: sampler;
 @group(0) @binding(5) var<storage, read_write> args: Args;
 @group(0) @binding(6) var<storage, read_write> list: array<u32>;
 @group(0) @binding(7) var laid: texture_storage_2d<r32float, write>;
 @group(0) @binding(8) var chosen: texture_storage_2d<r32uint, write>;
 @compute @workgroup_size(16) fn pick(@builtin(global_invocation_id) id: vec3u) {
-  let row = u32(ceil(u.small.x / ${K(8)}));
+  let row = u32(ceil(u.small.x / ${G(8)}));
   if (id.x >= u32(u.squares)) { return; }
   let square = vec2u(id.x % row, id.x / row);
   let goes = u.keep > 0.0 && without(square);
@@ -984,17 +986,17 @@ fn without(square: vec2u) -> bool {
   let bright = f32(dot(four >> vec4u(20u), vec4u(1u)));
   // (L. Yang et al., "Visually Lossless Content and Motion Adaptive Shading in Games", I3D 2019: what a coarser square loses goes
   // by how much its pixels differ, held against how bright they are.)
-  let differ = rough / (bright + ${K(.8*1023)});
+  let differ = rough / (bright + ${G(.8*1023)});
   let stands = (any4 & 16u) == 0u;
-  let easy = stands || differ < ${K(V.plain)};
-  if ((any4 & 8u) != 0u || out > ${V.outOf16}u || (turn == 2u && !easy) || (!stands && differ >= ${K(V.rich)}) || run >= select(${V.runs}u, ${V.runsStill}u, easy)) { return false; }
+  let easy = stands || differ < ${G(z.plain)};
+  if ((any4 & 8u) != 0u || out > ${z.outOf16}u || (turn == 2u && !easy) || (!stands && differ >= ${G(z.rich)}) || run >= select(${z.runs}u, ${z.runsStill}u, easy)) { return false; }
   // Something moved by itself here or in one of the squares round it, a frame ago?
   let middle = (vec2f(square) + 0.5) / vec2f(textureDimensions(stirred));
   let by = 0.5 / vec2f(textureDimensions(stirred));
-  let round = textureGather(0, stirred, nearest, middle - by) | textureGather(0, stirred, nearest, middle + by) | textureGather(0, stirred, nearest, middle + vec2f(by.x, -by.y)) | textureGather(0, stirred, nearest, middle + vec2f(-by.x, by.y));
-  return ((round.x | round.y | round.z | round.w) & 1u) == 0u;
+  let round = textureGather(0, stirred, nearest, middle - by, ${y.moved}u) | textureGather(0, stirred, nearest, middle + by, ${y.moved}u) | textureGather(0, stirred, nearest, middle + vec2f(by.x, -by.y), ${y.moved}u) | textureGather(0, stirred, nearest, middle + vec2f(-by.x, by.y), ${y.moved}u);
+  return (round.x | round.y | round.z | round.w) == 0u;
 }
-`,fe=e=>e*_.length*v*4,pe=()=>new Uint32Array(_.flatMap(()=>[4,0,0,0])),N={buffer:{type:`uniform`}},P={buffer:{type:`storage`}},F={texture:{sampleType:`float`}},I={texture:{sampleType:`uint`}},L={texture:{sampleType:`depth`}},me={texture:{sampleType:`unfilterable-float`}},R={sampler:{type:`non-filtering`}},z=e=>({storageTexture:{access:`write-only`,format:e}}),B=class{device;code;layout;pipe;kept=[];constructor(e,t,n,r){this.device=e,this.code=t,this.layout=e.createBindGroupLayout({entries:r.map((e,t)=>({binding:t,visibility:GPUShaderStage.COMPUTE,...e}))}),this.pipe=e.createComputePipeline({layout:e.createPipelineLayout({bindGroupLayouts:[this.layout]}),compute:{module:e.createShaderModule({code:t}),entryPoint:n}})}run(e,t,n,r=1){let i=this.kept.find(e=>e.key.every((e,n)=>e===t[n]));i||(i={key:t,group:this.device.createBindGroup({layout:this.layout,entries:t.map((e,t)=>({binding:t,resource:`size`in e&&`usage`in e?{buffer:e}:e}))})},this.kept=[i,...this.kept.slice(0,7)]),e.setPipeline(this.pipe),e.setBindGroup(0,i.group),e.dispatchWorkgroups(n,r)}forget(){this.kept.length=0}},he=class{device;sorter;feels=null;picks=null;rests=null;nearest;pipes;make;args;list=null;again=null;times=2;tried=null;squares=0;none=pe();across=0;felt=null;stirred=null;chosen=null;nobody=null;asked=!1;constructor(e,t,n,r,i=`depth24plus`){this.device=e,this.sorter=new B(e,ae(r.kinds,r.skip&&r.rests!==!1&&r.thin!==!1),`sort`,[N,F,L,me,R,P,P,z(`r32uint`),I,F]),r.skip&&r.rests!==!1?this.rests=new g(e,!!r.swift,r.young!==!1,r.thin!==!1):r.skip&&(this.feels=new B(e,ue(),`feel`,[N,L,I,F,R,z(`r32uint`)]),this.picks=new B(e,de(),`pick`,[N,L,I,I,R,P,P,z(`r32float`),z(`r32uint`)])),this.nearest=e.createSampler();let a=e.createPipelineLayout({bindGroupLayouts:[t]});this.make=(t,r)=>{let o=e.createShaderModule({code:t});return e.createRenderPipeline({layout:a,vertex:{module:o,entryPoint:`vs`},fragment:{module:o,entryPoint:`fs`,targets:n},primitive:{topology:`triangle-strip`},depthStencil:{format:i,depthWriteEnabled:r!==`sky`,depthCompare:`always`}})},this.pipes=_.filter(e=>r.skip||!e.startsWith(`on`)).map(e=>{let t=ie(e,r);return{kind:e,code:t,pipe:this.make(t,e)}}),this.args=e.createBuffer({size:this.none.byteLength,usage:GPUBufferUsage.INDIRECT|GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC})}resize(e,t){this.list?.destroy(),this.felt?.texture.destroy(),this.stirred?.texture.destroy(),this.chosen?.texture.destroy(),this.nobody?.texture.destroy(),this.across=e,this.squares=e*t,this.list=this.device.createBuffer({size:fe(this.squares),usage:GPUBufferUsage.STORAGE});let n=(e,t)=>{let n=this.device.createTexture({size:[e,t],format:`r32uint`,usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});return{texture:n,view:n.createView()}};this.felt=this.feels&&n(e*2,t*2),this.rests?.resize(e,t),this.stirred=n(e,t),this.chosen=n(e,t),this.nobody=n(1,1);for(let e of[this.sorter,this.feels,this.picks])e?.forget()}choose(e,t){let n=e.beginComputePass({timestampWrites:t.timing});this.rests?this.rests.choose(n,t,this.stirred.view):this.feels.run(n,[t.numbers,t.depth,t.known,t.past,this.nearest,this.felt.view],Math.ceil(this.across/2),Math.ceil(this.squares/this.across/2)),this.picks?.run(n,[t.numbers,t.depth,this.felt.view,this.stirred.view,this.nearest,t.args,t.list,t.laid,this.chosen.view],Math.ceil(this.squares/16)),n.end(),this.asked=!0}sort(e,t){this.device.queue.writeBuffer(this.args,0,this.none);let n=e.beginComputePass({timestampWrites:t.timing});this.sorter.run(n,[t.numbers,t.moves,t.depth,t.laid,this.nearest,this.args,this.list,this.stirred.view,this.asked?this.rests?.chosen??this.chosen.view:this.nobody.view,t.color],Math.ceil(this.across/4),Math.ceil(this.squares/this.across/4)),n.end(),this.asked=!1}draw(e){for(let{kind:t,pipe:n}of this.pipes){let r=_.indexOf(t)*16;if(this.again===t){e.setPipeline(this.tried??n);for(let t=1;t<this.times;t++)e.drawIndirect(this.args,r)}e.setPipeline(n),e.drawIndirect(this.args,r)}}dispose(){this.args.destroy(),this.list?.destroy(),this.felt?.texture.destroy(),this.stirred?.texture.destroy(),this.rests?.dispose(),this.chosen?.texture.destroy(),this.nobody?.texture.destroy()}},V={rim:.9,grown:4,still:96,moving:7,settles:30,haste:.37,hasteAt:175,busy:.02,cubic:.6,cubicLearned:.6,trust:.9,trustWithin:.16,calmTrust:.6,sameWithin:.06,sameNear:.05,sways:.35,stride:.06,slip:.06,off:.004,light:.08,lightAll:.16,miss:2,missLearned:1,forget:.9,forgetAt:.08,trusted:4,outOf16:2,thin:1.1,runs:2,runsStill:3,stands:.0025,plain:.02,rich:.12,back:.6,tint:.02,tintWide:.5,keen:.08,keenNarrow:1.2,keenMost:.08,apart:1.1},H={cubic:!0,cross:!0,deep:!0,sky:!0,kinds:!0,keen:!0,dither:!0,half:!1,skip:!1,learned:!0,tiles:!1,rests:!0},U=.3,W={none:0,sky:.0625,solid:.125,cut:.25,loose:.4375,swaying:.625,mover:.75},ge=e=>`(abs(${e} - ${K(W.loose)}) < 0.05)`,_e=U/2,G=V,K=e=>Number.isInteger(e)?e.toFixed(1):String(+e.toFixed(5)),q=`struct U {
+`,he=e=>e*_.length*v*4,ge=()=>new Uint32Array(_.flatMap(()=>[4,0,0,0])),j={buffer:{type:`uniform`}},M={buffer:{type:`storage`}},N={texture:{sampleType:`float`}},P={texture:{sampleType:`uint`}},_e={texture:{sampleType:`uint`,viewDimension:`2d-array`}},F={texture:{sampleType:`depth`}},ve={texture:{sampleType:`unfilterable-float`}},I={sampler:{type:`non-filtering`}},L=(e,t=`2d`)=>({storageTexture:{access:`write-only`,format:e,viewDimension:t}}),R=class{device;code;layout;pipe;kept=[];constructor(e,t,n,r){this.device=e,this.code=t,this.layout=e.createBindGroupLayout({entries:r.map((e,t)=>({binding:t,visibility:GPUShaderStage.COMPUTE,...e}))}),this.pipe=e.createComputePipeline({layout:e.createPipelineLayout({bindGroupLayouts:[this.layout]}),compute:{module:e.createShaderModule({code:t}),entryPoint:n}})}run(e,t,n,r=1){let i=this.kept.find(e=>e.key.every((e,n)=>e===t[n]));i||(i={key:t,group:this.device.createBindGroup({layout:this.layout,entries:t.map((e,t)=>({binding:t,resource:`size`in e&&`usage`in e?{buffer:e}:e}))})},this.kept=[i,...this.kept.slice(0,7)]),e.setPipeline(this.pipe),e.setBindGroup(0,i.group),e.dispatchWorkgroups(n,r)}forget(){this.kept.length=0}},ye=class{device;sorter;feels=null;picks=null;rests=null;nearest;pipes;make;args;list=null;again=null;times=2;tried=null;squares=0;none=ge();across=0;felt=null;stirred=null;chosen=null;nobody=null;asked=!1;constructor(e,t,n,r,i=`depth24plus`){this.device=e,this.sorter=new R(e,oe(r.kinds,r.skip&&r.rests!==!1&&r.thin!==!1),`sort`,[j,N,F,ve,I,M,M,L(`r32uint`,`2d-array`),P,N]),r.skip&&r.rests!==!1?this.rests=new g(e,!!r.swift,r.young!==!1,r.thin!==!1):r.skip&&(this.feels=new R(e,pe(),`feel`,[j,F,P,N,I,L(`r32uint`)]),this.picks=new R(e,me(),`pick`,[j,F,P,_e,I,M,M,L(`r32float`),L(`r32uint`)])),this.nearest=e.createSampler();let a=e.createPipelineLayout({bindGroupLayouts:[t]});this.make=(t,r)=>{let o=e.createShaderModule({code:t});return e.createRenderPipeline({layout:a,vertex:{module:o,entryPoint:`vs`},fragment:{module:o,entryPoint:`fs`,targets:n},primitive:{topology:`triangle-strip`},depthStencil:{format:i,depthWriteEnabled:r!==`sky`,depthCompare:`always`}})},this.pipes=_.filter(e=>r.skip||!e.startsWith(`on`)).map(e=>{let t=ae(e,r);return{kind:e,code:t,pipe:this.make(t,e)}}),this.args=e.createBuffer({size:this.none.byteLength,usage:GPUBufferUsage.INDIRECT|GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC})}resize(e,t){this.list?.destroy(),this.felt?.texture.destroy(),this.stirred?.texture.destroy(),this.chosen?.texture.destroy(),this.nobody?.texture.destroy(),this.across=e,this.squares=e*t,this.list=this.device.createBuffer({size:he(this.squares),usage:GPUBufferUsage.STORAGE});let n=(e,t,n=1)=>{let r=this.device.createTexture({size:[e,t,n],format:`r32uint`,usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});return{texture:r,view:r.createView()}};this.felt=this.feels&&n(e*2,t*2),this.rests?.resize(e,t),this.stirred=n(e,t,Object.keys(y).length),this.chosen=n(e,t),this.nobody=n(1,1);for(let e of[this.sorter,this.feels,this.picks])e?.forget()}choose(e,t){let n=e.beginComputePass({timestampWrites:t.timing});this.rests?this.rests.choose(n,t,this.stirred.view):this.feels.run(n,[t.numbers,t.depth,t.known,t.past,this.nearest,this.felt.view],Math.ceil(this.across/2),Math.ceil(this.squares/this.across/2)),this.picks?.run(n,[t.numbers,t.depth,this.felt.view,this.stirred.view,this.nearest,t.args,t.list,t.laid,this.chosen.view],Math.ceil(this.squares/16)),n.end(),this.asked=!0}sort(e,t){this.device.queue.writeBuffer(this.args,0,this.none);let n=e.beginComputePass({timestampWrites:t.timing});this.sorter.run(n,[t.numbers,t.moves,t.depth,t.laid,this.nearest,this.args,this.list,this.stirred.view,this.asked?this.rests?.chosen??this.chosen.view:this.nobody.view,t.color],Math.ceil(this.across/4),Math.ceil(this.squares/this.across/4)),n.end(),this.asked=!1}draw(e){for(let{kind:t,pipe:n}of this.pipes){let r=_.indexOf(t)*16;if(this.again===t){e.setPipeline(this.tried??n);for(let t=1;t<this.times;t++)e.drawIndirect(this.args,r)}e.setPipeline(n),e.drawIndirect(this.args,r)}}dispose(){this.args.destroy(),this.list?.destroy(),this.felt?.texture.destroy(),this.stirred?.texture.destroy(),this.rests?.dispose(),this.chosen?.texture.destroy(),this.nobody?.texture.destroy()}},z={rim:.9,grown:4,still:96,moving:7,settles:30,haste:.37,hasteAt:175,busy:.02,cubic:.6,cubicLearned:.6,trust:.9,trustWithin:.16,calmTrust:.6,sameWithin:.06,sameNear:.05,sways:.35,stride:.06,slip:.06,off:.004,light:.08,lightAll:.16,miss:2,missLearned:1,forget:.9,forgetAt:.08,trusted:4,outOf16:2,thin:1.1,runs:2,runsStill:3,stands:.0025,plain:.02,rich:.12,back:.6,tint:.02,tintWide:.5,keen:.08,keenNarrow:1.2,keenMost:.08,apart:1.1},B={cubic:!0,cross:!0,deep:!0,sky:!0,kinds:!0,keen:!0,dither:!0,half:!1,skip:!1,learned:!0,tiles:!1,rests:!0},V=.3,H={none:0,sky:.0625,solid:.125,cut:.25,loose:.4375,swaying:.625,mover:.75},be=e=>`(abs(${e} - ${G(H.loose)}) < 0.05)`,U=V/2,W=z,G=e=>Number.isInteger(e)?e.toFixed(1):String(+e.toFixed(5)),K=`struct U {
   /** Where a point of this picture (x, y of clip space, depth, 1) lay in the last one: its place there (0 to 1, rows from the top) times w, and w. */
   last: mat4x3f,
   /** Large picture: pixels, one over them. */
@@ -1030,9 +1032,9 @@ fn without(square: vec2u) -> bool {
   /** What was learned (netRows in gussNet.ts). */
   net: array<vec4f, 16>,
 }
-`;function ve(e){let t=e.half?`f16`:`f32`,n=e.half?`vec3h`:`vec3f`,r=e.half?`vec2h`:`vec2f`,i=e.half?`vec4h`:`vec4f`,a=t=>e.half?`${K(t)}h`:K(t);return`${e.half?`enable f16;
+`;function xe(e){let t=e.half?`f16`:`f32`,n=e.half?`vec3h`:`vec3f`,r=e.half?`vec2h`:`vec2f`,i=e.half?`vec4h`:`vec4f`,a=t=>e.half?`${G(t)}h`:G(t);return`${e.half?`enable f16;
 `:``}
-${q}@group(0) @binding(0) var<uniform> u: U;
+${K}@group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var color: texture_2d<f32>;
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var mv: texture_2d<f32>;
@@ -1076,9 +1078,9 @@ fn finer(uv: vec2f, went: f32) -> ${i} {
     let p = uv * u.size - 0.5;
     let c = floor(p);
     let f = p - c;
-    let s = ${K(e.learned?G.cubicLearned:G.cubic)} * f * (1.0 - f);
+    let s = ${G(e.learned?W.cubicLearned:W.cubic)} * f * (1.0 - f);
     let w12 = 1.0 + s;
-    let far = f * ${K(1/3)} + ${K(1/3)};
+    let far = f * ${G(1/3)} + ${G(1/3)};
     let near = 1.0 - far;
     // (What they add up to: (1 + x) (1 + y) - (1 + x) y - (1 + y) x.)
     let k = 1.0 / (1.0 - s.x * s.y);
@@ -1106,7 +1108,7 @@ fn finer(uv: vec2f, went: f32) -> ${i} {
     own = told(uv);
     about = ${a(0)};`}
   }
-  return ${i}(own, clamp(${t}(u.keen) * about * clamp(abs(about) * ${a(50)} / (own.y + ${a(.01)}) - ${a(.5)}, ${a(0)}, ${a(1)}), ${a(-G.keenMost)}, ${a(G.keenMost)}));
+  return ${i}(own, clamp(${t}(u.keen) * about * clamp(abs(about) * ${a(50)} / (own.y + ${a(.01)}) - ${a(.5)}, ${a(0)}, ${a(1)}), ${a(-W.keenMost)}, ${a(W.keenMost)}));
 }
 
 // How far off a thing is (one over it), to 1 %, in the last four bits how many frames it has; the sign: it moves by itself.
@@ -1128,7 +1130,7 @@ fn depthAt(far: f32) -> f32 { return clamp((1.0 / far - u.over.y) / u.over.x, 0.
   let corner = (n + side) * u.perSmall;
 ${e.skip?`  var z = textureGather(depth, nearest, corner);
   // Some were not drawn: the still world is as far off there as it was found to be when they were left out.
-  let drawn = abs(z - ${K(_e)}) > vec4f(1e-5);
+  let drawn = abs(z - ${G(U)}) > vec4f(1e-5);
   if (!all(drawn)) { z = select(textureGather(0, laid, nearest, corner), z, drawn); }
   let pair = select(drawn.xy, drawn.wz, side.y > 0.5);
   let left = !select(pair.y, pair.x, side.x > 0.5);
@@ -1156,7 +1158,7 @@ ${e.skip?`  var lo = ${t}(least(select(vec4f(1.0), vec4f(g), drawn)));
 ${e.deep&&!e.skip?``:`  var z2 = vec4f(1.0);
 `}  let g2 = ${i}(textureGather(1, color, nearest, across));
 ${e.skip?`  z2 = textureGather(depth, nearest, across);
-  let drawn2 = abs(z2 - ${K(_e)}) > vec4f(1e-5);
+  let drawn2 = abs(z2 - ${G(U)}) > vec4f(1e-5);
   if (!all(drawn2)) { z2 = select(textureGather(0, laid, nearest, across), z2, drawn2); }
   lo = min(lo, ${t}(least(select(vec4f(1.0), vec4f(g2), drawn2))));
   hi = max(hi, ${t}(most(select(vec4f(0.0), vec4f(g2), drawn2))));
@@ -1167,9 +1169,9 @@ ${e.skip?`  z2 = textureGather(depth, nearest, across);
 ${e.skip?``:`  let z2 = textureGather(depth, nearest, across);
 `}  front = min(front, least(z2));
   behind = max(behind, most(z2));
-`:``}`:``}  if (front < ${K(U)}) {
+`:``}`:``}  if (front < ${G(V)}) {
     // The gun stands before some of them: nothing of the world was drawn there.
-    let open = z >= vec4f(${K(U)});
+    let open = z >= vec4f(${G(V)});
     front = least(select(vec4f(1.0), z, open));
     behind = most(select(vec4f(0.0), z, open));
     face = front;
@@ -1177,7 +1179,7 @@ ${e.skip?``:`  let z2 = textureGather(depth, nearest, across);
     beside = !all(seen);
     lo = ${t}(least(select(vec4f(1.0), vec4f(g), seen)));
     hi = ${t}(most(select(vec4f(0.0), vec4f(g), seen)));
-    if (d < ${K(U)}) {
+    if (d < ${G(V)}) {
       // Before this one. What lay here goes on with the view, as far off as it was, and shows again when the gun is gone.
       let far = unpack2x16float(textureLoad(known, vec2i(v.at.xy), 0).r & 0x7ff0u).x;
       var was = v.was + u.last[2] * depthAt(max(far, 0.05));
@@ -1201,9 +1203,9 @@ ${e.skip?`  if (left) {
     hi = ${a(1)};
   }
 `:``}  let over = vec2f(front, behind) * u.over.x + u.over.y;
-  let edge = over.x > over.y * ${K(G.apart)} || d < ${K(U)};
+  let edge = over.x > over.y * ${G(W.apart)} || d < ${G(V)};
   // The large picture's depth. (Behind the gun and nothing known of it: as far off as what shows beside it.)
-  o.depth = select(face, select(d, front, d < ${K(U)}), edge);
+  o.depth = select(face, select(d, front, d < ${G(V)}), edge);
   let was = v.was + u.last[2] * select(face, front, edge);
   let iw = 1.0 / was.z;
   var uv = was.xy * iw;
@@ -1223,7 +1225,7 @@ ${e.cross&&e.deep?`    let other = front != least(z);
     if (m.a > 0.5 && m.b == u.moves) {
       let to = v.uv + vec2f(m.x, -m.y);
       let own = (to - uv) * u.size;
-      strides = dot(own, own) > ${K(G.stride)};
+      strides = dot(own, own) > ${G(W.stride)};
       uv = to;
     }
   }
@@ -1250,28 +1252,28 @@ ${e.sky?`    // Sky that was sky. (Asked of the history too: a pole that all fou
 `:``}    if (age > 0.0) {
       // As far off as one of the two things that show here would have been?
       let share = abs(over * far - 1.0);
-      let same = min(share.x, share.y) < ${K(G.sameWithin)} + ${K(G.sameNear)} * over.x;
+      let same = min(share.x, share.y) < ${G(W.sameWithin)} + ${G(W.sameNear)} * over.x;
       var missed = false;
       if (!same && age > 1.5 && !strides) {
         // Another thing than was here. Can the view's own movement have brought it out (have the two gone apart on the screen)?
         // If not, a wire or a slat that this frame's samples fell beside.
         let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / far - over.x) * iw;
-        missed = dot(slip, slip) < ${K(G.slip)};
+        missed = dot(slip, slip) < ${G(W.slip)};
       }
       if (same || missed || strides) {
 ${e.kinds?`        // A blade of grass in the wind tells nobody where it was: held against a long memory it comes apart.
         let kind = textureLoad(color, vec2i(clamp(px, vec2f(0.0), u.small - 1.0)), 0).a;
-        if (${ge(`kind`)}) { age = min(age, max(${K(G.sways)} / over.x, 1.0)); }
+        if (${be(`kind`)}) { age = min(age, max(${G(W.sways)} / over.x, 1.0)); }
 `:``}        let gone = (uv - v.uv) * u.size;
         let went = dot(gone, gone);
         // (Settled before the history is read, and in few numbers: every one that is held meanwhile costs two registers.)
         // What stood there: something else, what was missed, an edge, a surface.
         let stood = select(select(0.0, 1.0, missed), select(3.0, 2.0, edge), same);
         // 1 in a still picture, 0 in one that moves by more than a fifth of a pixel, or where two things show side by side.
-        let calm = select(exp2(-went * ${K(G.settles*Math.LOG2E)}), 0.0, edge);
+        let calm = select(exp2(-went * ${G(W.settles*Math.LOG2E)}), 0.0, edge);
         // The nearest thing stays in mind while it is missed (minus), a little less every time.
         let near = select(over.x, -1.0 / far, missed && far * over.x < 1.0);
-        ${e.cubic?`if (hi - lo > ${a(G.busy)} * hi) {
+        ${e.cubic?`if (hi - lo > ${a(W.busy)} * hi) {
           let own = finer(uv, went);
           h = own.rgb;${e.keen?`
           relief = f32(own.a);`:``}
@@ -1282,21 +1284,21 @@ ${e.kinds?`        // A blade of grass in the wind tells nobody where it was: he
         let gap = abs(h.y - g1);
         // How much of what the range takes off is given back.
         var trust = ${a(0)};
-        if (gap > ${a(G.off)} * hi) {
+        if (gap > ${a(W.off)} * hi) {
           let by = gap / (hi + ${a(.01)});
           if (!strides) {
-            if (stood > 2.0) { age = min(age, mix(15.0, 1.0, clamp((f32(by) - ${K(G.light)}) * ${K(1/(G.lightAll-G.light))}, 0.0, 1.0))); }
-            trust = ${a(G.trust)} - by * ${a(G.trust/G.trustWithin)} + ${t}(${K(G.calmTrust)} * calm);
+            if (stood > 2.0) { age = min(age, mix(15.0, 1.0, clamp((f32(by) - ${G(W.light)}) * ${G(1/(W.lightAll-W.light))}, 0.0, 1.0))); }
+            trust = ${a(W.trust)} - by * ${a(W.trust/W.trustWithin)} + ${t}(${G(W.calmTrust)} * calm);
           } else {
-            age *= 1.0 - ${K(G.forget)} * min(${K(1/G.forgetAt)} * f32(by), 1.0);
+            age *= 1.0 - ${G(W.forget)} * min(${G(1/W.forgetAt)} * f32(by), 1.0);
             trust = ${a(-9)};
           }
         }
-        o.known = remember(abs(near), age + ${e.skip?`select(1.0, 0.0, left)`:`1.0`} - select(0.0, ${K(e.learned?G.missLearned:G.miss)}, near < 0.0), strides);
-        held = min(select(age, ${K(G.still)}, age > 14.5) * u.share, mix(u.cap, ${K(G.still)} * u.share, calm)) * (1.0 - ${K(G.haste)} * went / (went + ${K(G.hasteAt)}));
+        o.known = remember(abs(near), age + ${e.skip?`select(1.0, 0.0, left)`:`1.0`} - select(0.0, ${G(e.learned?W.missLearned:W.miss)}, near < 0.0), strides);
+        held = min(select(age, ${G(W.still)}, age > 14.5) * u.share, mix(u.cap, ${G(W.still)} * u.share, calm)) * (1.0 - ${G(W.haste)} * went / (went + ${G(W.hasteAt)}));
 ${e.learned?`        // What was learned (of a picture that moves: in a still one it held on to what had changed).
         var more = vec4f(0.0);
-        if (hi - lo > ${a(G.busy)} * hi && !strides${e.skip?` && !left`:``}) {
+        if (hi - lo > ${a(W.busy)} * hi && !strides${e.skip?` && !left`:``}) {
           let bright = 1.0 / (f32(hi) + 0.01);
           let pace = paceOf(went);
           let aside = fract(px) - 0.5;
@@ -1311,19 +1313,19 @@ ${e.learned?`        // What was learned (of a picture that moves: in a still on
 ${e.learned?`        held *= exp2(more.z);
 `:``}        // By how far off it fell: all, or nothing. (A young pixel fills up from what lies between them.)
         let inside = clamp(u.reach.x - abs(fract(px) - 0.5) * u.reach.y, vec2f(0.0), vec2f(1.0));
-        let young = clamp(1.0 - age * ${K(1/G.grown)}, 0.0, 1.0);
+        let young = clamp(1.0 - age * ${G(1/W.grown)}, 0.0, 1.0);
         say = ${e.learned?`max(mix(inside.x * inside.y, 0.5, young) + more.x, 0.0) + 1e-6`:`mix(inside.x * inside.y, 0.5, young)`};
         between = ${e.learned?`clamp(young + more.w, 0.0, 1.0)`:`young`};
 ${e.keen?`        relief *= 1.0 - young;
-`:``}${G.back>0?`        var amends = ${n}(${a(0)});
-        if (hi - lo > ${a(G.busy)} * hi && age > 3.5 && !strides${e.skip?` && !left`:``}) {
+`:``}${W.back>0?`        var amends = ${n}(${a(0)});
+        if (hi - lo > ${a(W.busy)} * hi && age > 3.5 && !strides${e.skip?` && !left`:``}) {
           // The sample didn't fall on the pixel but beside it. What the history has there is held against it, not what it has here:
           // M. Irani, S. Peleg, "Improving Resolution by Image Registration", 1991 (the back-projection of what is still wrong).
           let there = told(uv + (0.5 - fract(px)) * u.perSmall);
-          amends = clamp((h - there) * ${a(G.back)}, ${n}(lo - hi), ${n}(hi - lo));
+          amends = clamp((h - there) * ${a(W.back)}, ${n}(lo - hi), ${n}(hi - lo));
         }
 `:``}        h = ${n}(h.x - h.y, g2, h.z - h.y);
-${G.back>0?`        h += ${n}(amends.x - amends.y, amends.y, amends.z - amends.y) * ${t}(say / max(held, 0.1));
+${W.back>0?`        h += ${n}(amends.x - amends.y, amends.y, amends.z - amends.y) * ${t}(say / max(held, 0.1));
 `:``}      } else {
         // Come out from behind something: nothing of the history is of this.
         age = 0.0;
@@ -1336,13 +1338,13 @@ ${e.skip?`  var count = 0.0;
     // Nothing of this frame: the history as it lies there, and in its last two bits how many frames in a row that makes.
     // (Where it knew nothing of it, whatever it has.)
     if (age > 0.0) { c = ${n}(h.x + h.y, h.y, h.z + h.y); } else { c = told(uv); }
-    count = textureLoad(past, vec2i(clamp(uv, vec2f(0.0), vec2f(0.99999)) * u.size), 0).a + ${K(1/3)};
+    count = textureLoad(past, vec2i(clamp(uv, vec2f(0.0), vec2f(0.99999)) * u.size), 0).a + ${G(1/3)};
   } else {
 `:``}  if (held > 0.0 || beside) {
     c = ${n}(textureLoad(color, vec2i(clamp(px, vec2f(0.0), u.small - 1.0)), 0).rgb);
     // The history's tint, as far from the sample's as the range beside it is wide.
     let own = c.xz - c.yy;
-    let wide = ${r}((hi - lo) * ${a(G.tintWide)} + ${a(G.tint)});
+    let wide = ${r}((hi - lo) * ${a(W.tintWide)} + ${a(W.tint)});
     h = ${n}(h.y + own.x + clamp(h.x - own.x, -wide.x, wide.x), h.y, h.y + own.y + clamp(h.z - own.y, -wide.y, wide.y));
   }
   if (!beside) {
@@ -1355,11 +1357,11 @@ ${e.skip?`  }
 `:``}  o.shown = vec4f(vec3f(c)${e.keen?` + relief`:``}, 1.0);
 ${e.dither?`  // (Half a step at most to either side, another pattern every frame: 10 bits hold more over the frames.)
   let q = fract(52.9829189 * fract(dot(v.at.xy + u.frame * 5.588238, vec2f(0.06711056, 0.00583715))));
-  o.past = vec4f(vec3f(c) + (q - 0.5) * ${K(1/1023)}, ${e.skip?`count`:`1.0`});`:`  o.past = vec4f(vec3f(c), ${e.skip?`count`:`1.0`});`}
+  o.past = vec4f(vec3f(c) + (q - 0.5) * ${G(1/1023)}, ${e.skip?`count`:`1.0`});`:`  o.past = vec4f(vec3f(c), ${e.skip?`count`:`1.0`});`}
   return o;
 }
-`}var ye=()=>`
-${q}
+`}var Se=(e=!0)=>`
+${K}
 struct Args { corners: u32, squares: atomic<u32>, first: u32, base: u32 }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var depth: texture_depth_2d;
@@ -1386,9 +1388,9 @@ fn least(v: vec4f) -> f32 { return min(min(v.x, v.y), min(v.z, v.w)); }
 fn most(v: vec4f) -> f32 { return max(max(v.x, v.y), max(v.z, v.w)); }
 fn moves(at: vec2f) -> bool {
   let p = at * u.perSmall;
-  // What may move by itself was there: did it? (A car that is parked goes on like a house.)
+${e?`  // What may move by itself was there: did it? (A car that is parked goes on like a house.)
   if (most(textureGather(3, before, nearest, p)) < 0.7) { return false; }
-  return textureLoad(known, vec2i(clamp(p, vec2f(0.0), vec2f(0.9999)) * u.size), 0).r >= 0x8000u;
+`:``}  return textureLoad(known, vec2i(clamp(p, vec2f(0.0), vec2f(0.9999)) * u.size), 0).r >= 0x8000u;
 }
 
 @compute @workgroup_size(4, 4) fn choose(@builtin(workgroup_id) square: vec3u, @builtin(local_invocation_id) at: vec3u, @builtin(local_invocation_index) i: u32) {
@@ -1405,12 +1407,12 @@ fn moves(at: vec2f) -> bool {
   let zd = textureGather(depth, nearest, (c + vec2f(0.0, 2.0)) * u.perSmall);
   let front = least(z);
   // (The gun's: nothing is drawn there anyway. Its edge is.)
-  if (most(z) >= ${K(U)}) {
-    let own = (z * u.over.x + u.over.y) * ${K(1/G.thin)};
+  if (most(z) >= ${G(V)}) {
+    let own = (z * u.over.x + u.over.y) * ${G(1/W.thin)};
     let wide = min(zl, zr) * u.over.x + u.over.y;
     let high = min(zu, zd) * u.over.x + u.over.y;
     // (Bigger is nearer. The gun's own pixels are nobody's thin thing.)
-    if (any((own > min(wide, high)) & (z >= vec4f(${K(U)})))) { atomicAdd(&need, 1u); }
+    if (any((own > min(wide, high)) & (z >= vec4f(${G(V)})))) { atomicAdd(&need, 1u); }
     let uv = (c + u.jitter) * u.perSmall;
     let was = u.last * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, front, 1.0);
     let to = was.xy / was.z;
@@ -1422,27 +1424,27 @@ fn moves(at: vec2f) -> bool {
     let over = vec3f(front, most(z), min(front, min(least(min(zl, zr)), least(min(zu, zd))))) * u.over.x + u.over.y;
     let far = max(unpack2x16float(bits & 0x7ff0u).x, 0.05);
     let off = abs(over * far / was.z - 1.0);
-    var same = min(off.x, min(off.y, off.z)) < ${K(G.sameWithin)} + ${K(G.sameNear)} * over.x && (bits & 15u) >= ${G.trusted}u && bits < 0x8000u;
+    var same = min(off.x, min(off.y, off.z)) < ${G(W.sameWithin)} + ${G(W.sameNear)} * over.x && (bits & 15u) >= ${W.trusted}u && bits < 0x8000u;
     if (front == 1.0) { same = far * over.x > 0.9; }
-    if (!same || front < ${K(U)} || was.z <= 0.0 || any(to != clamp(to, vec2f(0.0), vec2f(1.0)))) { atomicAdd(&out, 1u); }
+    if (!same || front < ${G(V)} || was.z <= 0.0 || any(to != clamp(to, vec2f(0.0), vec2f(1.0)))) { atomicAdd(&out, 1u); }
     let shown = textureGather(1, past, nearest, clamp(to, vec2f(0.0), vec2f(1.0)));
     atomicAdd(&rough, u32((most(shown) - least(shown)) * 4096.0));
     atomicAdd(&bright, u32(dot(shown, vec4f(1024.0))));
     if ((i & 5u) == 0u) { atomicMax(&without, u32(textureLoad(past, there, 0).a * 3.0 + 0.5)); }
   }
   // Over the square and as much again round it, for what is some pixels wide.
-  let round = vec2f(square.xy * 8u) - ${K(8)} + vec2f(at.xy) * 6.0 + 2.0;
+  let round = vec2f(square.xy * 8u) - ${G(8)} + vec2f(at.xy) * 6.0 + 2.0;
   if (moves(round) || moves(round + 3.0)) { atomicAdd(&need, 1u); }
   workgroupBarrier();
   if (i == 0u) {
-    let differ = f32(atomicLoad(&rough)) / (f32(atomicLoad(&bright)) + ${K(3276.8)});
+    let differ = f32(atomicLoad(&rough)) / (f32(atomicLoad(&bright)) + ${G(3276.8)});
     // (L. Yang et al., "Visually Lossless Content and Motion Adaptive Shading in Games", I3D 2019: what a coarser square loses goes
     // by how much its pixels differ, held against how bright they are.)
-    let stands = atomicLoad(&moved) < ${Math.round(G.stands*4096)}u;
-    let easy = stands || differ < ${K(G.plain)};
+    let stands = atomicLoad(&moved) < ${Math.round(W.stands*4096)}u;
+    let easy = stands || differ < ${G(W.plain)};
     // (All of a square: with none allowed a pixel in twenty-five that falls out holds back half of them.)
-    if (atomicLoad(&need) == 0u && atomicLoad(&out) <= ${G.outOf16}u && (turn != 2u || easy) && (stands || differ < ${K(G.rich)})
-      && atomicLoad(&without) < select(${G.runs}u, ${G.runsStill}u, easy)) {
+    if (atomicLoad(&need) == 0u && atomicLoad(&out) <= ${W.outOf16}u && (turn != 2u || easy) && (stands || differ < ${G(W.rich)})
+      && atomicLoad(&without) < select(${W.runs}u, ${W.runsStill}u, easy)) {
       leave = 1u;
       list[atomicAdd(&args.squares, 1u)] = square.x | (square.y << 16u);
     }
@@ -1454,18 +1456,18 @@ fn moves(at: vec2f) -> bool {
     textureStore(laid, q, vec4f(z.w));
   }
 }
-`,be=`
-${q}
+`,Ce=`
+${K}
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> list: array<u32>;
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> @builtin(position) vec4f {
   let s = vec2f(f32(list[i] & 0xffffu), f32(list[i] >> 16u));
   let c = vec2f(f32(v == 1u || v == 3u || v == 4u), f32(v == 2u || v == 4u || v == 5u));
   let p = min((s + c) * 8.0, u.small) * u.perSmall;
-  return vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, ${K(_e)}, 1.0);
+  return vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, ${G(U)}, 1.0);
 }
 @fragment fn fs() {}
-`;function J(e,t){let n=0;for(let r=1/t;e>0;r/=t,e=Math.floor(e/t))n+=e%t*r;return n}var xe=208,Se=xe+256,Ce=class{device;options;pipe;layout;nearest;linear;buffer;data=new Float32Array(Se/4);still;pasts=[];groups=new Map;groupsFor=[];at=0;frame=0;phases=8;w=0;h=0;sw=0;sh=0;laid=null;tiles=null;skip=null;constructor(e,t,n=H,r=`depth24plus`){this.device=e,this.options=n;let i=(e,t)=>({binding:e,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:t}});this.layout=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:`uniform`,minBindingSize:Se}},i(1,`float`),i(2,`depth`),i(3,`float`),i(4,`float`),i(5,`uint`),{binding:6,visibility:GPUShaderStage.FRAGMENT,sampler:{type:`non-filtering`}},{binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:`filtering`}},...n.skip?[i(8,`unfilterable-float`)]:[],...n.tiles?[{binding:10,visibility:GPUShaderStage.VERTEX,buffer:{type:`read-only-storage`}},{binding:11,visibility:GPUShaderStage.FRAGMENT,storageTexture:{access:`write-only`,format:`r32uint`}}]:[]]}),this.begins=/^(arm|qualcomm|img-tec|apple|samsung|broadcom)$/.test(e.adapterInfo?.vendor??``)?`clear`:`load`;let a=[{format:t},{format:`rgb10a2unorm`},{format:`r16uint`}],o=e.createShaderModule({code:ve({...n,half:n.half&&e.features.has(`shader-f16`)})});if(this.pipe=e.createRenderPipeline({layout:e.createPipelineLayout({bindGroupLayouts:[this.layout]}),vertex:{module:o,entryPoint:`vs`},fragment:{module:o,entryPoint:`fs`,targets:a},primitive:{topology:`triangle-list`},depthStencil:{format:r,depthWriteEnabled:!0,depthCompare:`always`}}),this.nearest=e.createSampler({magFilter:`nearest`,minFilter:`nearest`}),this.linear=e.createSampler({magFilter:`linear`,minFilter:`linear`}),this.buffer=e.createBuffer({size:Se,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.still=e.createTexture({size:[1,1],format:`rgba16float`,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST}),n.tiles&&(this.tiles=new he(e,this.layout,a,n,r)),!n.skip)return;let s=e.createShaderModule({code:be});this.skip={choose:e.createComputePipeline({layout:`auto`,compute:{module:e.createShaderModule({code:ye()}),entryPoint:`choose`}}),leave:e.createRenderPipeline({layout:`auto`,vertex:{module:s,entryPoint:`vs`},fragment:{module:s,entryPoint:`fs`,targets:[{format:t,writeMask:0}]},primitive:{topology:`triangle-list`},depthStencil:{format:`depth24plus`,depthWriteEnabled:!0,depthCompare:`always`}}),args:e.createBuffer({size:16,usage:GPUBufferUsage.INDIRECT|GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC}),list:null,groups:new Map,leaves:null}}choose(e,t,n,r,i,a){let{skip:o,device:s}=this;if(!o)return;let[c,l]=[Math.ceil(this.sw/8),Math.ceil(this.sh/8)];if((!o.list||o.list.size<c*l*4)&&(o.list?.destroy(),o.list=s.createBuffer({size:c*l*4,usage:GPUBufferUsage.STORAGE}),o.groups.clear(),o.leaves=s.createBindGroup({layout:o.leave.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:this.buffer}},{binding:1,resource:{buffer:o.list}}]})),s.queue.writeBuffer(o.args,0,new Uint32Array([6,0,0,0])),this.tiles){let{knownView:n,colourView:r}=this.pasts[this.at];this.tiles.choose(e,{numbers:this.buffer,depth:t,known:n,past:r,before:i,laid:this.laid.view,args:o.args,list:o.list,timing:a});return}let u=`${r},${this.at}`,d=o.groups.get(u);if(!d){let e=[{buffer:this.buffer},t,this.pasts[this.at].knownView,n,this.nearest,{buffer:o.args},{buffer:o.list},this.pasts[this.at].colourView,this.laid.view];d=s.createBindGroup({layout:o.choose.getBindGroupLayout(0),entries:e.map((e,t)=>({binding:t,resource:e}))}),o.groups.set(u,d)}let f=e.beginComputePass({timestampWrites:a});f.setPipeline(o.choose),f.setBindGroup(0,d),f.dispatchWorkgroups(c,l),f.end()}leaveOut(e){let{skip:t}=this;t?.leaves&&(e.setPipeline(t.leave),e.setBindGroup(0,t.leaves),e.drawIndirect(t.args,0))}resize(e,t,n,r){if(e===this.w&&t===this.h&&n===this.sw&&r===this.sh)return!1;[this.w,this.h,this.sw,this.sh]=[e,t,n,r];let i=n/e;this.phases=Math.ceil(8/(i*i)),this.data.set(c(i),xe/4);for(let e of this.pasts)e.colour.destroy(),e.known.destroy();if(this.pasts=[0,1].map(()=>{let n=n=>this.device.createTexture({size:[e,t],format:n,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}),[r,i]=[n(`rgb10a2unorm`),n(`r16uint`)];return{colour:r,known:i,colourView:r.createView(),knownView:i.createView()}}),this.laid?.texture.destroy(),this.skip||this.tiles){let e=this.device.createTexture({size:this.skip?[n,r]:[1,1],format:`r32float`,usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});this.laid={texture:e,view:e.createView()}}return this.tiles?.resize(Math.ceil(n/8),Math.ceil(r/8)),this.groups.clear(),this.skip?.groups.clear(),!0}jitter(){if(this.options.skip){let[e,t]=[(this.frame>>2)%16+1,this.frame&3];return[(J(e,2)+(t===1||t===2?.5:0))%1-.5,(J(e,3)+(t>1?.5:0))%1-.5]}let e=this.frame%this.phases+1;return[J(e,2)-.5,J(e,3)-.5]}pour(e,t){this.write(t);let n=this.pasts[this.at],r=this.pasts[1-this.at],i=t.moves??this.stillView,a=[t.color,t.depth,i];a.some((e,t)=>e!==this.groupsFor[t])&&(this.groups.clear(),this.groupsFor=a);let o=this.groups.get(n.colourView);o||(o=this.device.createBindGroup({layout:this.layout,entries:[...[{buffer:this.buffer},t.color,t.depth,i,n.colourView,n.knownView,this.nearest,this.linear].map((e,t)=>({binding:t,resource:e})),...this.skip?[{binding:8,resource:this.laid.view}]:[],...this.tiles?[{binding:10,resource:{buffer:this.tiles.list}},{binding:11,resource:this.tiles.stirred.view}]:[]]}),this.groups.set(n.colourView,o)),this.tiles?.sort(e,{numbers:this.buffer,moves:i,depth:t.depth,laid:this.laid.view,color:t.color,timing:t.sorting});let s=e.beginRenderPass({colorAttachments:[{view:t.screen,loadOp:`clear`,storeOp:`store`},{view:r.colourView,loadOp:this.begins,storeOp:`store`},{view:r.knownView,loadOp:this.begins,storeOp:`store`}],depthStencilAttachment:{view:t.depthOut,depthLoadOp:`clear`,depthClearValue:1,depthStoreOp:`store`,...t.beside},timestampWrites:t.timing});s.setBindGroup(0,o),this.tiles?this.tiles.draw(s):(s.setPipeline(this.pipe),s.draw(3)),s.end(),this.at=1-this.at,this.frame++}begins;stillViewKept=null;get stillView(){return this.stillViewKept??=this.still.createView()}write(e){let{data:t,w:n,h:r,sw:i,sh:a}=this,o=e.toLast,s=(e,t)=>o[t*4+e],c=e=>{let t=t=>e===2?2*s(t,2):e===3?s(t,3)-s(t,2):s(t,e),[n,r,i]=[t(0),t(1),t(3)];return[.5*n+.5*i,-.5*r+.5*i,i]};for(let e=0;e<4;e++)t.set(c(e),e*4);let l=i/n,u=G.rim*l,[d,f,p]=e.eye;t.set([n,r,1/n,1/r,i,a,1/i,1/a,e.jitter[0],e.jitter[1],G.keen+G.keenNarrow*Math.max(0,2/3-l),this.frame%64*5.588238*.07294771%1,e.over[0],e.over[1]],16),t.set([(.5*d+.5*p)*n,(-.5*f+.5*p)*r,p,0,.5+.5/u,1/(u*l),l*l,G.moving*l,+!e.fresh,e.moves?e.stamp:0,this.frame%64,0,i/n,a/r,Math.ceil(i/8)*Math.ceil(a/8),0,.06711056*n/i,.00583715*r/a],32),this.device.queue.writeBuffer(this.buffer,0,t)}dispose(){for(let e of this.pasts)e.colour.destroy(),e.known.destroy();this.buffer.destroy(),this.still.destroy(),this.laid?.texture.destroy(),this.tiles?.dispose(),this.skip?.args.destroy(),this.skip?.list?.destroy()}},we={...H,skip:!0,tiles:!0},Te=`depth24plus`,Y=20,X={plain:0,floor:1,brick:2,windows:3,sign:4,mover:5},Ee=`
+`;function q(e,t){let n=0;for(let r=1/t;e>0;r/=t,e=Math.floor(e/t))n+=e%t*r;return n}var we=208,Te=we+256,Ee=class{device;pipe;layout;nearest;linear;buffer;data=new Float32Array(Te/4);still;pasts=[];groups=new Map;groupsFor=[];at=0;frame=0;phases=8;w=0;h=0;sw=0;sh=0;laid=null;tiles=null;skip=null;options;constructor(e,t,n=B,r=`depth24plus`){this.device=e;let i=this.options={...n,half:n.half&&e.features.has(`shader-f16`)},a=(e,t)=>({binding:e,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:t}});this.layout=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:`uniform`,minBindingSize:Te}},a(1,`float`),a(2,`depth`),a(3,`float`),a(4,`float`),a(5,`uint`),{binding:6,visibility:GPUShaderStage.FRAGMENT,sampler:{type:`non-filtering`}},{binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:`filtering`}},...i.skip?[a(8,`unfilterable-float`)]:[],...i.tiles?[{binding:10,visibility:GPUShaderStage.VERTEX,buffer:{type:`read-only-storage`}},{binding:11,visibility:GPUShaderStage.FRAGMENT,storageTexture:{access:`write-only`,format:`r32uint`,viewDimension:`2d-array`}}]:[]]}),this.begins=/^(arm|qualcomm|img-tec|apple|samsung|broadcom)$/.test(e.adapterInfo?.vendor??``)?`clear`:`load`;let o=[{format:t},{format:`rgb10a2unorm`},{format:`r16uint`}],s=e.createShaderModule({code:xe(i)});if(this.pipe=e.createRenderPipeline({layout:e.createPipelineLayout({bindGroupLayouts:[this.layout]}),vertex:{module:s,entryPoint:`vs`},fragment:{module:s,entryPoint:`fs`,targets:o},primitive:{topology:`triangle-list`},depthStencil:{format:r,depthWriteEnabled:!0,depthCompare:`always`}}),this.nearest=e.createSampler({magFilter:`nearest`,minFilter:`nearest`}),this.linear=e.createSampler({magFilter:`linear`,minFilter:`linear`}),this.buffer=e.createBuffer({size:Te,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.still=e.createTexture({size:[1,1],format:`rgba16float`,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST}),i.tiles&&(this.tiles=new ye(e,this.layout,o,i,r)),!i.skip)return;let c=e.createShaderModule({code:Ce});this.skip={choose:e.createComputePipeline({layout:`auto`,compute:{module:e.createShaderModule({code:Se(i.kinds)}),entryPoint:`choose`}}),leave:e.createRenderPipeline({layout:`auto`,vertex:{module:c,entryPoint:`vs`},fragment:{module:c,entryPoint:`fs`,targets:[{format:t,writeMask:0}]},primitive:{topology:`triangle-list`},depthStencil:{format:`depth24plus`,depthWriteEnabled:!0,depthCompare:`always`}}),args:e.createBuffer({size:16,usage:GPUBufferUsage.INDIRECT|GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC}),list:null,groups:new Map,leaves:null}}choose(e,t,n,r,i,a){let{skip:o,device:s}=this;if(!o)return;let[c,l]=[Math.ceil(this.sw/8),Math.ceil(this.sh/8)];if((!o.list||o.list.size<c*l*4)&&(o.list?.destroy(),o.list=s.createBuffer({size:c*l*4,usage:GPUBufferUsage.STORAGE}),o.groups.clear(),o.leaves=s.createBindGroup({layout:o.leave.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:this.buffer}},{binding:1,resource:{buffer:o.list}}]})),s.queue.writeBuffer(o.args,0,new Uint32Array([6,0,0,0])),this.tiles){let{knownView:n,colourView:r}=this.pasts[this.at];this.tiles.choose(e,{numbers:this.buffer,depth:t,known:n,past:r,before:i,laid:this.laid.view,args:o.args,list:o.list,timing:a});return}let u=`${r},${this.at}`,d=o.groups.get(u);if(d?.depth!==t||d.before!==n){let e=[{buffer:this.buffer},t,this.pasts[this.at].knownView,n,this.nearest,{buffer:o.args},{buffer:o.list},this.pasts[this.at].colourView,this.laid.view].map((e,t)=>({binding:t,resource:e})).filter(e=>this.options.kinds||e.binding!==3);d={group:s.createBindGroup({layout:o.choose.getBindGroupLayout(0),entries:e}),depth:t,before:n},o.groups.set(u,d)}let f=e.beginComputePass({timestampWrites:a});f.setPipeline(o.choose),f.setBindGroup(0,d.group),f.dispatchWorkgroups(c,l),f.end()}leaveOut(e){let{skip:t}=this;t?.leaves&&(e.setPipeline(t.leave),e.setBindGroup(0,t.leaves),e.drawIndirect(t.args,0))}resize(e,t,n,r){if(e===this.w&&t===this.h&&n===this.sw&&r===this.sh)return!1;[this.w,this.h,this.sw,this.sh]=[e,t,n,r];let i=n/e;this.phases=Math.ceil(8/(i*i)),this.data.set(c(i),we/4);for(let e of this.pasts)e.colour.destroy(),e.known.destroy();if(this.pasts=[0,1].map(()=>{let n=n=>this.device.createTexture({size:[e,t],format:n,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}),[r,i]=[n(`rgb10a2unorm`),n(`r16uint`)];return{colour:r,known:i,colourView:r.createView(),knownView:i.createView()}}),this.laid?.texture.destroy(),this.skip||this.tiles){let e=this.device.createTexture({size:this.skip?[n,r]:[1,1],format:`r32float`,usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});this.laid={texture:e,view:e.createView()}}return this.tiles?.resize(Math.ceil(n/8),Math.ceil(r/8)),this.groups.clear(),this.skip?.groups.clear(),!0}jitter(){if(this.options.skip){let[e,t]=[(this.frame>>2)%16+1,this.frame&3];return[(q(e,2)+(t===1||t===2?.5:0))%1-.5,(q(e,3)+(t>1?.5:0))%1-.5]}let e=this.frame%this.phases+1;return[q(e,2)-.5,q(e,3)-.5]}pour(e,t){this.write(t);let n=this.pasts[this.at],r=this.pasts[1-this.at],i=t.moves??this.stillView,a=[t.color,t.depth,i];a.some((e,t)=>e!==this.groupsFor[t])&&(this.groups.clear(),this.groupsFor=a);let o=this.groups.get(n.colourView);o||(o=this.device.createBindGroup({layout:this.layout,entries:[...[{buffer:this.buffer},t.color,t.depth,i,n.colourView,n.knownView,this.nearest,this.linear].map((e,t)=>({binding:t,resource:e})),...this.skip?[{binding:8,resource:this.laid.view}]:[],...this.tiles?[{binding:10,resource:{buffer:this.tiles.list}},{binding:11,resource:this.tiles.stirred.view}]:[]]}),this.groups.set(n.colourView,o)),this.tiles?.sort(e,{numbers:this.buffer,moves:i,depth:t.depth,laid:this.laid.view,color:t.color,timing:t.sorting});let s=e.beginRenderPass({colorAttachments:[{view:t.screen,loadOp:`clear`,storeOp:`store`},{view:r.colourView,loadOp:this.begins,storeOp:`store`},{view:r.knownView,loadOp:this.begins,storeOp:`store`}],depthStencilAttachment:{view:t.depthOut,depthLoadOp:`clear`,depthClearValue:1,depthStoreOp:`store`,...t.beside},timestampWrites:t.timing});s.setBindGroup(0,o),this.tiles?this.tiles.draw(s):(s.setPipeline(this.pipe),s.draw(3)),s.end(),this.at=1-this.at,this.frame++}begins;stillViewKept=null;get stillView(){return this.stillViewKept??=this.still.createView()}write(e){let{data:t,w:n,h:r,sw:i,sh:a}=this,o=e.toLast,s=(e,t)=>o[t*4+e],c=e=>{let t=t=>e===2?2*s(t,2):e===3?s(t,3)-s(t,2):s(t,e),[n,r,i]=[t(0),t(1),t(3)];return[.5*n+.5*i,-.5*r+.5*i,i]};for(let e=0;e<4;e++)t.set(c(e),e*4);let l=i/n,u=W.rim*l,[d,f,p]=e.eye;t.set([n,r,1/n,1/r,i,a,1/i,1/a,e.jitter[0],e.jitter[1],W.keen+W.keenNarrow*Math.max(0,2/3-l),this.frame%64*5.588238*.07294771%1,e.over[0],e.over[1]],16),t.set([(.5*d+.5*p)*n,(-.5*f+.5*p)*r,p,0,.5+.5/u,1/(u*l),l*l,W.moving*l,+!e.fresh,e.moves?e.stamp:0,this.frame%64,0,i/n,a/r,Math.ceil(i/8)*Math.ceil(a/8),0,.06711056*n/i,.00583715*r/a],32),this.device.queue.writeBuffer(this.buffer,0,t)}dispose(){for(let e of this.pasts)e.colour.destroy(),e.known.destroy();this.buffer.destroy(),this.still.destroy(),this.laid?.texture.destroy(),this.tiles?.dispose(),this.skip?.args.destroy(),this.skip?.list?.destroy()}},De={...B,skip:!0,tiles:!0},Oe=`depth24plus`,J=20,Y={plain:0,floor:1,brick:2,windows:3,sign:4,mover:5},ke=`
 struct Look {
   viewProj: mat4x4f, before: mat4x4f, back: mat4x4f,
   eye: vec3f, time: f32,
@@ -1577,11 +1579,11 @@ fn checker(x: vec2f, w: vec2f) -> f32 {
   let words = textureSampleBias(letters, smooth_, vec2f(0.5, 0.5) + vec2f(0.5, -0.5) * v.own.xy / b.size.xy, log2(u.share)).rgb;
   var c = b.colour.rgb;
   switch u32(b.look) {
-    case ${X.floor}: {
+    case ${Y.floor}: {
       let joint = lines(at, w, vec2f(0.025));
       c *= mix(0.55, 1.0, checker(at, w)) * (1.0 - 0.6 * max(joint.x, joint.y));
     }
-    case ${X.brick}: {
+    case ${Y.brick}: {
       let brick = vec2f(0.25, 0.085);
       let p = at / brick;
       let q = vec2f(p.x + 0.5 * (floor(p.y) - 2.0 * floor(p.y * 0.5)), p.y);
@@ -1589,13 +1591,13 @@ fn checker(x: vec2f, w: vec2f) -> f32 {
       let tone = mix(0.75 + 0.5 * hash(floor(q)), 1.0, saturate(2.0 * max(w.x / brick.x, w.y / brick.y)));
       c = mix(c * tone, vec3f(0.5, 0.48, 0.45), max(joint.x, joint.y));
     }
-    case ${X.windows}: {
+    case ${Y.windows}: {
       let window = vec2f(1.6, 2.2);
       let glass = lines(at / window, w / window, vec2f(0.5, 0.55));
       c = mix(c, vec3f(0.05, 0.07, 0.1), glass.x * glass.y);
     }
-    case ${X.sign}: { if (v.normal.z > 0.5) { c = words; } }
-    case ${X.mover}: { c *= mix(0.25, 1.0, checker(at / 0.14, w / 0.14)); }
+    case ${Y.sign}: { if (v.normal.z > 0.5) { c = words; } }
+    case ${Y.mover}: { c *= mix(0.25, 1.0, checker(at / 0.14, w / 0.14)); }
     default: {}
   }
   let normal = rotate(v.normal, b.turn);
@@ -1624,7 +1626,7 @@ struct Blade { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1
   }
   if (out) { discard; }
   let light = mix(vec3f(0.02, 0.05, 0.015), vec3f(0.17, 0.32, 0.07), v.uv.y) * (0.35 + 1.5 * lit(v.place, SUN));
-  return shown(light, distance(v.place, u.eye), ${W.loose});
+  return shown(light, distance(v.place, u.eye), ${H.loose});
 }
 
 struct Sky { @builtin(position) at: vec4f, @location(0) way: vec4f }
@@ -1635,7 +1637,7 @@ struct Sky { @builtin(position) at: vec4f, @location(0) way: vec4f }
 @fragment fn air(v: Sky) -> @location(0) vec4f {
   let way = normalize(v.way.xyz / v.way.w - u.eye);
   let c = mix(HAZE, vec3f(0.07, 0.17, 0.42), pow(saturate(way.y), 0.55)) + vec3f(0.9, 0.7, 0.4) * pow(saturate(dot(way, SUN)), 60.0);
-  return shown(c, 0.0, ${W.sky});
+  return shown(c, 0.0, ${H.sky});
 }
 
 // Where what moves by itself was a frame ago: texture coordinates from the bottom left, less where it is now, both without the jitter.
@@ -1650,4 +1652,4 @@ struct Moved { @invariant @builtin(position) at: vec4f, @location(0) now: vec3f,
 @fragment fn moved(v: Moved) -> @location(0) vec4f {
   return vec4f(0.5 * (v.was.xy / v.was.z - v.now.xy / v.now.z), 1.0, 1.0);
 }
-`;function De(){let e=[],t=(t,n,r,i=X.plain,a=W.solid,o=0)=>e.push(...t,i,...n,a,Math.cos(o),Math.sin(o),Math.cos(o),Math.sin(o),...t,0,...r,1)/Y;t([0,0,0],[.5,.5,.5],[.9,.35,.12],X.mover,W.mover),t([0,0,0],[.28,.28,.28],[.95,.8,.2],X.mover,W.mover),t([0,0,0],[.9,.5,.45],[.2,.55,.85],X.mover,W.mover);let n=t([0,0,0],[.04,1.3,.04],[.9,.9,.9],X.plain,W.mover);t([-7,2.2,-14],[.2,2.2,20],[.46,.2,.13],X.brick),t([-2.3,1.75,-4.5],[1.7,1.1,.04],[.7,.7,.68],X.sign,W.solid,.18);for(let e of[-3.9,-.7])t([e,.9,-4.58-(e+2.3)*.18],[.05,.9,.05],[.2,.2,.2]);for(let e=0;e<6;e++)t([8.2,3.6,1-e*13],[.09,3.6,.09],[.3,.24,.18]);let r=t([-4,7,-88],[26,7,6],[.62,.55,.45],X.windows);for(let e of[6.3,6.6,6.9])t([8.2+(e-6.6)*1.5,e,-32],[.01,.01,34],[.05,.05,.05]);for(let e=0;e<5;e++)for(let n of[5.9,6.15])t([.6,n,1-e*13],[7.6,.01,.01],[.05,.05,.05]);for(let e of[.15,1.5])t([5.5,e,-20],[.02,.025,25],[.12,.14,.13]);for(let e=0;e<240;e++)t([5.5,.78,4.9-e*.2],[.012,.72,.012],[.12,.14,.13]);let i=t([0,-.5,-180],[220,.5,220],[.5,.47,.42],X.floor);return{numbers:new Float32Array(e),movers:n,casters:r,all:i}}var Oe=e=>[[[2.4,1.1,-5],e*.9],[[2.4+1.5*Math.cos(e*1.6),1.1+.3*Math.sin(e*2.3),-5+1.5*Math.sin(e*1.6)],-e*2],[[3.4*Math.sin(e*.55),.5,-13],0],[[1.2+2*Math.sin(e*.8),1.3,-8.5],0]];function ke(e){let[t,n,r]=[1280,832,7],i=e.createTexture({size:[t,n],mipLevelCount:r,format:`rgba8unorm-srgb`,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT}),a=new OffscreenCanvas(t,n),o=a.getContext(`2d`);o.fillStyle=`#e9e4d6`,o.fillRect(0,0,t,n),o.fillStyle=`#15181c`;let s=20;for(let[e,n]of[[190,`GUSS  67 59 50`],[110,`a large picture out of`],[84,`a small one and the ones before`],[60,`The quick brown fox jumps over the lazy dog`],[44,`0123456789  How vexingly quick daft zebras jump  (&%$#@)`],[32,`Sphinx of black quartz, judge my vow. Pack my box with five dozen liquor jugs. 1lI| 0O 8B 5S`]])s+=e*1.08,o.font=`600 ${e}px "Segoe UI", system-ui, sans-serif`,o.fillText(n,48,s,t-96);for(let e=0;e<90;e++)o.fillRect(48+e*13,s+34,1+e/15,60);o.font=`600 64px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`,o.fillText(`다람쥐 헌 쳇바퀴에 타고파`,48,s+178,t-96);for(let t=0;t<r;t++){e.queue.copyExternalImageToTexture({source:a},{texture:i,mipLevel:t},[a.width,a.height]);let n=new OffscreenCanvas(a.width>>1,a.height>>1);n.getContext(`2d`).drawImage(a,0,0,n.width,n.height),a=n}return i}var Ae=class{device;pipes;group;numbers;boxes;yard=De();time=null;before=null;constructor(e,t,n=1){this.device=e;let r=GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,i=e.createBindGroupLayout({entries:[{binding:0,visibility:r,buffer:{type:`uniform`}},{binding:1,visibility:r,buffer:{type:`read-only-storage`}},{binding:2,visibility:GPUShaderStage.FRAGMENT,texture:{}},{binding:3,visibility:GPUShaderStage.FRAGMENT,sampler:{}}]}),{numbers:a,casters:o}=this.yard,s=`const CASTERS = ${o}u;\nconst FENCE = vec4f(5.5, 5.0, -43.0, 0.2);\nconst SUN = vec3f(0.4634, 0.7723, 0.4344);\n${Ee}`,c=e.createShaderModule({code:s}),l=(r,a,o,s=t,l=`back`)=>e.createRenderPipeline({layout:e.createPipelineLayout({bindGroupLayouts:[i]}),vertex:{module:c,entryPoint:r},fragment:a?{module:c,entryPoint:a,targets:[{format:s}]}:void 0,primitive:{topology:`triangle-list`,cullMode:l},depthStencil:{format:Te,depthWriteEnabled:o,depthCompare:`less-equal`},multisample:{count:n}});this.pipes={first:l(`box`,null,!0),boxes:l(`box`,`boxes_`,!0),grass:l(`grass`,`blades`,!0,t,`none`),sky:l(`sky`,`air`,!1,t,`none`),moves:l(`moving`,`moved`,!1,`rgba16float`)},this.numbers=e.createBuffer({size:224,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.boxes=e.createBuffer({size:a.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}),e.queue.writeBuffer(this.boxes,0,a);let u=e.createSampler({magFilter:`linear`,minFilter:`linear`,mipmapFilter:`linear`,maxAnisotropy:4});this.group=e.createBindGroup({layout:i,entries:[{buffer:this.numbers},{buffer:this.boxes},ke(e).createView(),u].map((e,t)=>({binding:t,resource:e}))})}look(e,t,n,r,i){let{device:a,yard:{numbers:o,movers:s}}=this,c=Oe(this.time??t);Oe(t).forEach(([e,t],n)=>{let[r,i]=c[n];o.set(e,n*Y),o.set([Math.cos(t),Math.sin(t),Math.cos(i),Math.sin(i),...r],n*Y+8)}),a.queue.writeBuffer(this.boxes,0,o,0,s*Y),a.queue.writeBuffer(this.numbers,0,new Float32Array([...e.viewProj,...this.before??e.viewProj,...e.back,...e.eye,t,...n,r,i])),this.time=t,this.before=e.viewProj}first(e){let{movers:t,all:n}=this.yard;e.setBindGroup(0,this.group),e.setPipeline(this.pipes.first),e.draw(36,n-t,0,t)}shade(e){e.setBindGroup(0,this.group),e.setPipeline(this.pipes.boxes),e.draw(36,this.yard.all),e.setPipeline(this.pipes.grass),e.draw(12,2600),e.setPipeline(this.pipes.sky),e.draw(3)}moves(e){e.setBindGroup(0,this.group),e.setPipeline(this.pipes.moves),e.draw(36,this.yard.movers)}},je=[1,0,0,0,0,1,0,0,0,0,.5,0,0,0,.5,1],Me=class{device;format;two;guss;views=null;textures=[];last=null;constructor(e,t,n){this.device=e,this.format=t,this.two=n,this.guss=new Ce(e,t,n?we:H)}draw(e,[r,i],a,o,s,c,l,u){let{guss:d,two:f,device:p}=this,[m,h]=[Math.round(r*a),Math.round(i*a)];(d.resize(r,i,m,h)||!this.views)&&this.make(r,i,m,h);let{color:g,depth:_,moves:v,large:y}=this.views,b=d.jitter();o.look(s,c,[-2*b[0]/m,2*b[1]/h],a,l);let x=p.createCommandEncoder(),S=x.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:_,depthLoadOp:`clear`,depthClearValue:1,depthStoreOp:`store`},timestampWrites:u.of(`world`)});o.first(S),S.end(),f&&d.choose(x,_,g,0,y,u.of(`choose`));let C=x.beginRenderPass({colorAttachments:[{view:g,loadOp:`clear`,storeOp:`store`}],depthStencilAttachment:{view:_,depthLoadOp:`load`,depthStoreOp:`store`},timestampWrites:u.of(`world`)});f&&d.leaveOut(C),o.shade(C),C.end();let w=x.beginRenderPass({colorAttachments:[{view:v,loadOp:`clear`,storeOp:`store`}],depthStencilAttachment:{view:_,depthReadOnly:!0},timestampWrites:u.of(`motion`)});o.moves(w),w.end();let T=this.last??s,[E,D,O]=s.eye,k=T.viewProj;d.pour(x,{screen:e,color:g,depth:_,moves:v,stamp:1,depthOut:y,jitter:b,toLast:t(t(T.viewProj,s.back),je),eye:[k[0]*E+k[4]*D+k[8]*O+k[12],k[1]*E+k[5]*D+k[9]*O+k[13],k[3]*E+k[7]*D+k[11]*O+k[15]],over:[1/500-1/n,1/n],fresh:!this.last,timing:u.of(`pour`),sorting:f?u.of(`sort`):void 0}),u.submit(x),this.last=s}make(e,t,n,r){this.textures.forEach(e=>e.destroy());let i=GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING,[a,o,s,c]=this.textures=[this.device.createTexture({size:[n,r],format:this.format,usage:i}),this.device.createTexture({size:[n,r],format:`depth24plus`,usage:i}),this.device.createTexture({size:[n,r],format:`rgba16float`,usage:i}),this.device.createTexture({size:[e,t],format:`depth24plus`,usage:i})];this.views={color:a.createView(),depth:o.createView(),moves:s.createView(),large:c.createView()},this.last=null}dispose(){this.guss.dispose(),this.textures.forEach(e=>e.destroy())}},Ne=new URLSearchParams(location.search),Z={way:`guss2`,share:`67`,camera:`moves`,world:`costly`,left:`none`,...Object.fromEntries(Ne)},Pe=Number(Ne.get(`frames`)??1/0),Q=e=>document.getElementById(e),$=Q(`screen`),Fe=Q(`split`);async function Ie(){let t=await navigator.gpu?.requestAdapter({powerPreference:Ne.has(`fast`)?`high-performance`:`low-power`});if(!t)throw Error(`This browser has no WebGPU, or no graphics card to run it on.`);let n=await t.requestDevice({requiredFeatures:t.features.has(`timestamp-query`)?[`timestamp-query`]:[]});n.addEventListener(`uncapturederror`,e=>console.error(e.error.message));let a=navigator.gpu.getPreferredCanvasFormat(),o=$.getContext(`webgpu`);o.configure({device:n,format:a,alphaMode:`opaque`,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST}),Q(`card`).textContent=`${t.info.vendor} ${t.info.architecture}`;let s=new Ae(n,a,4),c=new Ae(n,a),l=new e(n,a),u=new i(n),d={of:()=>void 0,submit:e=>n.queue.submit([e.finish()])},f=null,p=new Map,m=(e,t,r,i,o=1)=>{let s=p.get(e);return(s?.width!==t||s.height!==r)&&(s?.destroy(),s=n.createTexture({size:[t,r],format:i,sampleCount:o,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|(o===1&&i===a?GPUTextureUsage.COPY_SRC:0)}),p.set(e,s)),s},h=(e,t,n,r,i,o)=>{let s=i>1?m(`four`,...r,a,i).createView():n,c=m(`depth${i}`,...r,`depth24plus`,i).createView(),l=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:c,depthLoadOp:`clear`,depthClearValue:1,depthStoreOp:`store`},timestampWrites:o.of(`world`)});t.first(l),l.end();let u=e.beginRenderPass({colorAttachments:[{view:s,resolveTarget:i>1?n:void 0,loadOp:`clear`,storeOp:i>1?`discard`:`store`}],depthStencilAttachment:{view:c,depthLoadOp:`load`,depthStoreOp:`discard`},timestampWrites:o.of(`world`)});t.shade(u),u.end()},g=(e,t,r,i,o,u)=>{let d=Number(Z.share)/100,p=Z.world===`costly`?6:1;if(e.startsWith(`guss`))return f?.way!==e&&(f?.upscaled.dispose(),f={upscaled:new Me(n,a,e===`guss2`),way:e}),f.upscaled.draw(t,r,d,c,i,o,p,u);let g=n.createCommandEncoder();if(e===`native`)s.look(i,o,[0,0],1,p),h(g,s,t,r,4,u);else{let e=[Math.round(r[0]*d),Math.round(r[1]*d)],n=m(`small`,...e,a).createView();c.look(i,o,[0,0],d,p),h(g,c,n,e,1,u),l.stretch(g,n,t,u.of(`stretch`))}u.submit(g)},_=[...document.querySelectorAll(`button[data-key]`)],v=()=>{for(let e of _)e.classList.toggle(`on`,Z[e.dataset.key]===e.value);document.body.classList.toggle(`split`,Z.left!==`none`),u.clear()};for(let e of _)e.onclick=()=>{Z[e.dataset.key]=e.value,v()};v();let[y,b,x,S]=[0,0,performance.now(),performance.now()],C=e=>{let t=Pe<1/0?1/60:Math.min((e-x)/1e3,.1);x=e,Z.camera===`moves`&&(b+=t);let i=Pe<1/0?y/60:e/1e3,s=[Math.max(8,Math.round($.clientWidth*devicePixelRatio)),Math.max(8,Math.round($.clientHeight*devicePixelRatio))];($.width!==s[0]||$.height!==s[1])&&([$.width,$.height]=s);let c=r([.9*Math.sin(b*.27),1.7,4-2*Math.sin(b*.19)],.16*Math.sin(b*.37),.04,1,s[0]/s[1]),l=o.getCurrentTexture();g(Z.way,l.createView(),s,c,i,u);let f=Math.round(s[0]*Number(Fe.value));if(Z.left!==`none`&&f>0){let e=m(`other`,...s,a);g(Z.left,e.createView(),s,c,i,d);let t=n.createCommandEncoder();t.copyTextureToTexture({texture:e},{texture:l},[f,s[1]]),n.queue.submit([t.finish()])}if(++y%30==0){let t=[...u.ms].reduce((e,[,t])=>e+t,0);Q(`told`).textContent=`${s[0]} x ${s[1]}, ${(3e4/(e-S)).toFixed(0)} frames a second\n`+(u.ms.size?`${[...u.ms].map(([e,t])=>`${e} ${t.toFixed(2)}`).join(`  `)}\nthe card's passes together: ${t.toFixed(1)} ms`:`this browser does not tell what the card takes`),S=e}y<Pe?requestAnimationFrame(C):document.body.dataset.done=`yes`};window.onkeydown=e=>{e.key===`h`&&document.body.classList.toggle(`bare`)},Fe.oninput=()=>document.body.style.setProperty(`--split`,Fe.value),requestAnimationFrame(C)}Ie().catch(e=>{Q(`told`).textContent=e.message});
+`;function Ae(){let e=[],t=(t,n,r,i=Y.plain,a=H.solid,o=0)=>e.push(...t,i,...n,a,Math.cos(o),Math.sin(o),Math.cos(o),Math.sin(o),...t,0,...r,1)/J;t([0,0,0],[.5,.5,.5],[.9,.35,.12],Y.mover,H.mover),t([0,0,0],[.28,.28,.28],[.95,.8,.2],Y.mover,H.mover),t([0,0,0],[.9,.5,.45],[.2,.55,.85],Y.mover,H.mover);let n=t([0,0,0],[.04,1.3,.04],[.9,.9,.9],Y.plain,H.mover);t([-7,2.2,-14],[.2,2.2,20],[.46,.2,.13],Y.brick),t([-2.3,1.75,-4.5],[1.7,1.1,.04],[.7,.7,.68],Y.sign,H.solid,.18);for(let e of[-3.9,-.7])t([e,.9,-4.58-(e+2.3)*.18],[.05,.9,.05],[.2,.2,.2]);for(let e=0;e<6;e++)t([8.2,3.6,1-e*13],[.09,3.6,.09],[.3,.24,.18]);let r=t([-4,7,-88],[26,7,6],[.62,.55,.45],Y.windows);for(let e of[6.3,6.6,6.9])t([8.2+(e-6.6)*1.5,e,-32],[.01,.01,34],[.05,.05,.05]);for(let e=0;e<5;e++)for(let n of[5.9,6.15])t([.6,n,1-e*13],[7.6,.01,.01],[.05,.05,.05]);for(let e of[.15,1.5])t([5.5,e,-20],[.02,.025,25],[.12,.14,.13]);for(let e=0;e<240;e++)t([5.5,.78,4.9-e*.2],[.012,.72,.012],[.12,.14,.13]);let i=t([0,-.5,-180],[220,.5,220],[.5,.47,.42],Y.floor);return{numbers:new Float32Array(e),movers:n,casters:r,all:i}}var je=e=>[[[2.4,1.1,-5],e*.9],[[2.4+1.5*Math.cos(e*1.6),1.1+.3*Math.sin(e*2.3),-5+1.5*Math.sin(e*1.6)],-e*2],[[3.4*Math.sin(e*.55),.5,-13],0],[[1.2+2*Math.sin(e*.8),1.3,-8.5],0]];function Me(e){let[t,n,r]=[1280,832,7],i=e.createTexture({size:[t,n],mipLevelCount:r,format:`rgba8unorm-srgb`,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT}),a=new OffscreenCanvas(t,n),o=a.getContext(`2d`);o.fillStyle=`#e9e4d6`,o.fillRect(0,0,t,n),o.fillStyle=`#15181c`;let s=20;for(let[e,n]of[[190,`GUSS  67 59 50`],[110,`a large picture out of`],[84,`a small one and the ones before`],[60,`The quick brown fox jumps over the lazy dog`],[44,`0123456789  How vexingly quick daft zebras jump  (&%$#@)`],[32,`Sphinx of black quartz, judge my vow. Pack my box with five dozen liquor jugs. 1lI| 0O 8B 5S`]])s+=e*1.08,o.font=`600 ${e}px "Segoe UI", system-ui, sans-serif`,o.fillText(n,48,s,t-96);for(let e=0;e<90;e++)o.fillRect(48+e*13,s+34,1+e/15,60);o.font=`600 64px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`,o.fillText(`다람쥐 헌 쳇바퀴에 타고파`,48,s+178,t-96);for(let t=0;t<r;t++){e.queue.copyExternalImageToTexture({source:a},{texture:i,mipLevel:t},[a.width,a.height]);let n=new OffscreenCanvas(a.width>>1,a.height>>1);n.getContext(`2d`).drawImage(a,0,0,n.width,n.height),a=n}return i}var Ne=class{device;pipes;group;numbers;boxes;yard=Ae();time=null;before=null;constructor(e,t,n=1){this.device=e;let r=GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,i=e.createBindGroupLayout({entries:[{binding:0,visibility:r,buffer:{type:`uniform`}},{binding:1,visibility:r,buffer:{type:`read-only-storage`}},{binding:2,visibility:GPUShaderStage.FRAGMENT,texture:{}},{binding:3,visibility:GPUShaderStage.FRAGMENT,sampler:{}}]}),{numbers:a,casters:o}=this.yard,s=`const CASTERS = ${o}u;\nconst FENCE = vec4f(5.5, 5.0, -43.0, 0.2);\nconst SUN = vec3f(0.4634, 0.7723, 0.4344);\n${ke}`,c=e.createShaderModule({code:s}),l=(r,a,o,s=t,l=`back`)=>e.createRenderPipeline({layout:e.createPipelineLayout({bindGroupLayouts:[i]}),vertex:{module:c,entryPoint:r},fragment:a?{module:c,entryPoint:a,targets:[{format:s}]}:void 0,primitive:{topology:`triangle-list`,cullMode:l},depthStencil:{format:Oe,depthWriteEnabled:o,depthCompare:`less-equal`},multisample:{count:n}});this.pipes={first:l(`box`,null,!0),boxes:l(`box`,`boxes_`,!0),grass:l(`grass`,`blades`,!0,t,`none`),sky:l(`sky`,`air`,!1,t,`none`),moves:l(`moving`,`moved`,!1,`rgba16float`)},this.numbers=e.createBuffer({size:224,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.boxes=e.createBuffer({size:a.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}),e.queue.writeBuffer(this.boxes,0,a);let u=e.createSampler({magFilter:`linear`,minFilter:`linear`,mipmapFilter:`linear`,maxAnisotropy:4});this.group=e.createBindGroup({layout:i,entries:[{buffer:this.numbers},{buffer:this.boxes},Me(e).createView(),u].map((e,t)=>({binding:t,resource:e}))})}look(e,t,n,r,i){let{device:a,yard:{numbers:o,movers:s}}=this,c=je(this.time??t);je(t).forEach(([e,t],n)=>{let[r,i]=c[n];o.set(e,n*J),o.set([Math.cos(t),Math.sin(t),Math.cos(i),Math.sin(i),...r],n*J+8)}),a.queue.writeBuffer(this.boxes,0,o,0,s*J),a.queue.writeBuffer(this.numbers,0,new Float32Array([...e.viewProj,...this.before??e.viewProj,...e.back,...e.eye,t,...n,r,i])),this.time=t,this.before=e.viewProj}first(e){let{movers:t,all:n}=this.yard;e.setBindGroup(0,this.group),e.setPipeline(this.pipes.first),e.draw(36,n-t,0,t)}shade(e){e.setBindGroup(0,this.group),e.setPipeline(this.pipes.boxes),e.draw(36,this.yard.all),e.setPipeline(this.pipes.grass),e.draw(12,2600),e.setPipeline(this.pipes.sky),e.draw(3)}moves(e){e.setBindGroup(0,this.group),e.setPipeline(this.pipes.moves),e.draw(36,this.yard.movers)}},Pe=[1,0,0,0,0,1,0,0,0,0,.5,0,0,0,.5,1],Fe=class{device;format;two;guss;views=null;textures=[];last=null;constructor(e,t,n){this.device=e,this.format=t,this.two=n,this.guss=new Ee(e,t,n?De:B)}draw(e,[r,i],a,o,s,c,l,u){let{guss:d,two:f,device:p}=this,[m,h]=[Math.round(r*a),Math.round(i*a)];(d.resize(r,i,m,h)||!this.views)&&this.make(r,i,m,h);let{color:g,depth:_,moves:v,large:y}=this.views,b=d.jitter();o.look(s,c,[-2*b[0]/m,2*b[1]/h],a,l);let x=p.createCommandEncoder(),S=x.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:_,depthLoadOp:`clear`,depthClearValue:1,depthStoreOp:`store`},timestampWrites:u.of(`world`)});o.first(S),S.end(),f&&d.choose(x,_,g,0,y,u.of(`choose`));let C=x.beginRenderPass({colorAttachments:[{view:g,loadOp:`clear`,storeOp:`store`}],depthStencilAttachment:{view:_,depthLoadOp:`load`,depthStoreOp:`store`},timestampWrites:u.of(`world`)});f&&d.leaveOut(C),o.shade(C),C.end();let w=x.beginRenderPass({colorAttachments:[{view:v,loadOp:`clear`,storeOp:`store`}],depthStencilAttachment:{view:_,depthReadOnly:!0},timestampWrites:u.of(`motion`)});o.moves(w),w.end();let T=this.last??s,[E,D,O]=s.eye,k=T.viewProj;d.pour(x,{screen:e,color:g,depth:_,moves:v,stamp:1,depthOut:y,jitter:b,toLast:t(t(T.viewProj,s.back),Pe),eye:[k[0]*E+k[4]*D+k[8]*O+k[12],k[1]*E+k[5]*D+k[9]*O+k[13],k[3]*E+k[7]*D+k[11]*O+k[15]],over:[1/500-1/n,1/n],fresh:!this.last,timing:u.of(`pour`),sorting:f?u.of(`sort`):void 0}),u.submit(x),this.last=s}make(e,t,n,r){this.textures.forEach(e=>e.destroy());let i=GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING,[a,o,s,c]=this.textures=[this.device.createTexture({size:[n,r],format:this.format,usage:i}),this.device.createTexture({size:[n,r],format:`depth24plus`,usage:i}),this.device.createTexture({size:[n,r],format:`rgba16float`,usage:i}),this.device.createTexture({size:[e,t],format:`depth24plus`,usage:i})];this.views={color:a.createView(),depth:o.createView(),moves:s.createView(),large:c.createView()},this.last=null}dispose(){this.guss.dispose(),this.textures.forEach(e=>e.destroy())}},Ie=new URLSearchParams(location.search),X={way:`guss2`,share:`67`,camera:`moves`,world:`costly`,left:`none`,...Object.fromEntries(Ie)},Le=Number(Ie.get(`frames`)??1/0),Z=e=>document.getElementById(e),Q=Z(`screen`),$=Z(`split`);async function Re(){let t=await navigator.gpu?.requestAdapter({powerPreference:Ie.has(`fast`)?`high-performance`:`low-power`});if(!t)throw Error(`This browser has no WebGPU, or no graphics card to run it on.`);let n=await t.requestDevice({requiredFeatures:t.features.has(`timestamp-query`)?[`timestamp-query`]:[]});n.addEventListener(`uncapturederror`,e=>console.error(e.error.message));let a=navigator.gpu.getPreferredCanvasFormat(),o=Q.getContext(`webgpu`);o.configure({device:n,format:a,alphaMode:`opaque`,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST}),Z(`card`).textContent=`${t.info.vendor} ${t.info.architecture}`;let s=new Ne(n,a,4),c=new Ne(n,a),l=new e(n,a),u=new i(n),d={of:()=>void 0,submit:e=>n.queue.submit([e.finish()])},f=null,p=new Map,m=(e,t,r,i,o=1)=>{let s=p.get(e);return(s?.width!==t||s.height!==r)&&(s?.destroy(),s=n.createTexture({size:[t,r],format:i,sampleCount:o,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|(o===1&&i===a?GPUTextureUsage.COPY_SRC:0)}),p.set(e,s)),s},h=(e,t,n,r,i,o)=>{let s=i>1?m(`four`,...r,a,i).createView():n,c=m(`depth${i}`,...r,`depth24plus`,i).createView(),l=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:c,depthLoadOp:`clear`,depthClearValue:1,depthStoreOp:`store`},timestampWrites:o.of(`world`)});t.first(l),l.end();let u=e.beginRenderPass({colorAttachments:[{view:s,resolveTarget:i>1?n:void 0,loadOp:`clear`,storeOp:i>1?`discard`:`store`}],depthStencilAttachment:{view:c,depthLoadOp:`load`,depthStoreOp:`discard`},timestampWrites:o.of(`world`)});t.shade(u),u.end()},g=(e,t,r,i,o,u)=>{let d=Number(X.share)/100,p=X.world===`costly`?6:1;if(e.startsWith(`guss`))return f?.way!==e&&(f?.upscaled.dispose(),f={upscaled:new Fe(n,a,e===`guss2`),way:e}),f.upscaled.draw(t,r,d,c,i,o,p,u);let g=n.createCommandEncoder();if(e===`native`)s.look(i,o,[0,0],1,p),h(g,s,t,r,4,u);else{let e=[Math.round(r[0]*d),Math.round(r[1]*d)],n=m(`small`,...e,a).createView();c.look(i,o,[0,0],d,p),h(g,c,n,e,1,u),l.stretch(g,n,t,u.of(`stretch`))}u.submit(g)},_=[...document.querySelectorAll(`button[data-key]`)],v=()=>{for(let e of _)e.classList.toggle(`on`,X[e.dataset.key]===e.value);document.body.classList.toggle(`split`,X.left!==`none`),u.clear()};for(let e of _)e.onclick=()=>{X[e.dataset.key]=e.value,v()};v();let[y,b,x,S]=[0,0,performance.now(),performance.now()],C=e=>{let t=Le<1/0?1/60:Math.min((e-x)/1e3,.1);x=e,X.camera===`moves`&&(b+=t);let i=Le<1/0?y/60:e/1e3,s=[Math.max(8,Math.round(Q.clientWidth*devicePixelRatio)),Math.max(8,Math.round(Q.clientHeight*devicePixelRatio))];(Q.width!==s[0]||Q.height!==s[1])&&([Q.width,Q.height]=s);let c=r([.9*Math.sin(b*.27),1.7,4-2*Math.sin(b*.19)],.16*Math.sin(b*.37),.04,1,s[0]/s[1]),l=o.getCurrentTexture();g(X.way,l.createView(),s,c,i,u);let f=Math.round(s[0]*Number($.value));if(X.left!==`none`&&f>0){let e=m(`other`,...s,a);g(X.left,e.createView(),s,c,i,d);let t=n.createCommandEncoder();t.copyTextureToTexture({texture:e},{texture:l},[f,s[1]]),n.queue.submit([t.finish()])}if(++y%30==0){let t=[...u.ms].reduce((e,[,t])=>e+t,0);Z(`told`).textContent=`${s[0]} x ${s[1]}, ${(3e4/(e-S)).toFixed(0)} frames a second\n`+(u.ms.size?`${[...u.ms].map(([e,t])=>`${e} ${t.toFixed(2)}`).join(`  `)}\nthe card's passes together: ${t.toFixed(1)} ms`:`this browser does not tell what the card takes`),S=e}y<Le?requestAnimationFrame(C):document.body.dataset.done=`yes`};window.onkeydown=e=>{e.key===`h`&&document.body.classList.toggle(`bare`)},$.oninput=()=>document.body.style.setProperty(`--split`,$.value),requestAnimationFrame(C)}Re().catch(e=>{Z(`told`).textContent=e.message});
