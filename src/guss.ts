@@ -121,7 +121,13 @@ export const GUSS_NUMBERS = {
   apart: 1.1,
 };
 
-/** What of the pass can be told apart for measuring. */
+/**
+ * What of the pass can be told apart for measuring.
+ *
+ * `cubic`, `cross`, `deep`, `sky`, `keen`, `dither` and `half` are switches of the one shader that can do everything. With `tiles` that one draws
+ * the squares of the kind `rest` alone: all of the first picture after a beginning or a cut, later those along the edge of the gun. The shaders of the
+ * other kinds have them built in, in whole precision. `kinds` and `learned` reach every kind that was drawn in the frame (`face`, `bumpy`, `edge`, `rest`).
+ */
 export interface GussOptions {
   /** Read the history through a cubic where the picture moves (else as it lies between four of its pixels: softer). */
   cubic: boolean;
@@ -137,7 +143,7 @@ export interface GussOptions {
   keen: boolean;
   /** Noise into the history's 10 bits. */
   dither: boolean;
-  /** Colour arithmetic in half precision (needs `shader-f16`). */
+  /** Colour arithmetic in half precision (where the device was made with `shader-f16`; whole precision elsewhere). */
   half: boolean;
   /** GUSS 2: squares of the small picture are not drawn where the history is good for a frame: by turns, half of them in a picture
    * that moves, three of four in a still one. */
@@ -552,7 +558,7 @@ ${o.dither ? `  // (Half a step at most to either side, another pattern every fr
  * frame); nothing in it is thin (a pole that every second frame knows nothing of blinks); and nothing that moves by itself was
  * near. Its depth is kept: the history is looked up by it, or everything in it swims.
  */
-export const chooseWgsl = (): string => /* wgsl */ `
+export const chooseWgsl = (kinds = true): string => /* wgsl */ `
 ${UNIFORMS}
 struct Args { corners: u32, squares: atomic<u32>, first: u32, base: u32 }
 @group(0) @binding(0) var<uniform> u: U;
@@ -580,9 +586,9 @@ fn least(v: vec4f) -> f32 { return min(min(v.x, v.y), min(v.z, v.w)); }
 fn most(v: vec4f) -> f32 { return max(max(v.x, v.y), max(v.z, v.w)); }
 fn moves(at: vec2f) -> bool {
   let p = at * u.perSmall;
-  // What may move by itself was there: did it? (A car that is parked goes on like a house.)
+${kinds ? `  // What may move by itself was there: did it? (A car that is parked goes on like a house.)
   if (most(textureGather(3, before, nearest, p)) < 0.7) { return false; }
-  return textureLoad(known, vec2i(clamp(p, vec2f(0.0), vec2f(0.9999)) * u.size), 0).r >= 0x8000u;
+` : ''}  return textureLoad(known, vec2i(clamp(p, vec2f(0.0), vec2f(0.9999)) * u.size), 0).r >= 0x8000u;
 }
 
 @compute @workgroup_size(4, 4) fn choose(@builtin(workgroup_id) square: vec3u, @builtin(local_invocation_id) at: vec3u, @builtin(local_invocation_index) i: u32) {
@@ -682,7 +688,7 @@ export interface GussFrame {
   toLast: ArrayLike<number>;
   /** This frame's eye in the last frame's clip space. */
   eye: readonly [number, number, number];
-  /** One over the distance from the eye by the depth (0 to 1): depth * x + y. */
+  /** One over the distance from the eye, in metres, by the depth (0 to 1): depth * x + y. (Some of the numbers go by metres.) */
   over: readonly [number, number];
   /** The small picture's jitter (its pixels, from the top left). */
   jitter: readonly [number, number];
@@ -726,10 +732,15 @@ export class Guss {
   private laid: { texture: GPUTexture; view: GPUTextureView } | null = null;
   private readonly tiles: Tiles | null = null;
   /** ... how the squares are chosen and left out, and which they are this frame (their count in `args`). */
-  private readonly skip: { choose: GPUComputePipeline; leave: GPURenderPipeline; args: GPUBuffer; list: GPUBuffer | null; groups: Map<string, GPUBindGroup>; leaves: GPUBindGroup | null } | null = null;
+  private readonly skip: { choose: GPUComputePipeline; leave: GPURenderPipeline; args: GPUBuffer; list: GPUBuffer | null; groups: Map<string, { group: GPUBindGroup; depth: GPUTextureView; before: GPUTextureView }>; leaves: GPUBindGroup | null } | null = null;
+
+  /** What it was asked to do, less what this card cannot. */
+  readonly options: GussOptions;
 
   /** `out`: what `GussFrame.depthOut` is kept in. */
-  constructor(private readonly device: GPUDevice, screen: GPUTextureFormat, readonly options: GussOptions = GUSS_DEFAULTS, out: GPUTextureFormat = 'depth24plus') {
+  constructor(private readonly device: GPUDevice, screen: GPUTextureFormat, asked: GussOptions = GUSS_DEFAULTS, out: GPUTextureFormat = 'depth24plus') {
+    // (Not every card has half precision: whole then, the same picture. Settled here, once for every shader.)
+    const options = (this.options = { ...asked, half: asked.half && device.features.has('shader-f16') });
     const tex = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType } });
     this.layout = device.createBindGroupLayout({
       entries: [
@@ -742,13 +753,12 @@ export class Guss {
         { binding: 6, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'non-filtering' } },
         { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
         ...(options.skip ? [tex(8, 'unfilterable-float')] : []),
-        ...(options.tiles ? [{ binding: 10, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' as const } }, { binding: 11, visibility: GPUShaderStage.FRAGMENT, storageTexture: { access: 'write-only' as const, format: 'r32uint' as const } }] : []),
+        ...(options.tiles ? [{ binding: 10, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' as const } }, { binding: 11, visibility: GPUShaderStage.FRAGMENT, storageTexture: { access: 'write-only' as const, format: 'r32uint' as const, viewDimension: '2d-array' as const } }] : []),
       ],
     });
     this.begins = /^(arm|qualcomm|img-tec|apple|samsung|broadcom)$/.test(device.adapterInfo?.vendor ?? '') ? 'clear' : 'load';
     const targets: GPUColorTargetState[] = [{ format: screen }, { format: 'rgb10a2unorm' }, { format: 'r16uint' }];
-    // (Not every card has half precision: whole then, the same picture.)
-    const module = device.createShaderModule({ code: gussWgsl({ ...options, half: options.half && device.features.has('shader-f16') }) });
+    const module = device.createShaderModule({ code: gussWgsl(options) });
     this.pipe = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
       vertex: { module, entryPoint: 'vs' },
@@ -764,7 +774,7 @@ export class Guss {
     if (!options.skip) return;
     const near = device.createShaderModule({ code: LEAVE_WGSL });
     this.skip = {
-      choose: device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: chooseWgsl() }), entryPoint: 'choose' } }),
+      choose: device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: chooseWgsl(options.kinds) }), entryPoint: 'choose' } }),
       // (The small picture is of the screen's kind.)
       leave: device.createRenderPipeline({
         layout: 'auto', vertex: { module: near, entryPoint: 'vs' }, fragment: { module: near, entryPoint: 'fs', targets: [{ format: screen, writeMask: 0 }] },
@@ -797,15 +807,17 @@ export class Guss {
       return;
     }
     const key = `${turn},${this.at}`;
-    let group = skip.groups.get(key);
-    if (!group) {
+    let own = skip.groups.get(key);
+    if (own?.depth !== depth || own.before !== before) {
       const resources: GPUBindingResource[] = [{ buffer: this.buffer }, depth, this.pasts[this.at]!.knownView, before, this.nearest, { buffer: skip.args }, { buffer: skip.list }, this.pasts[this.at]!.colourView, this.laid!.view];
-      group = device.createBindGroup({ layout: skip.choose.getBindGroupLayout(0), entries: resources.map((resource, binding) => ({ binding, resource })) });
-      skip.groups.set(key, group);
+      // (Without `kinds` its text asks nothing of `before`, and the layout made from the text has no place for it.)
+      const entries = resources.map((resource, binding) => ({ binding, resource })).filter((e) => this.options.kinds || e.binding !== 3);
+      own = { group: device.createBindGroup({ layout: skip.choose.getBindGroupLayout(0), entries }), depth, before };
+      skip.groups.set(key, own);
     }
     const pass = enc.beginComputePass({ timestampWrites: timing });
     pass.setPipeline(skip.choose);
-    pass.setBindGroup(0, group);
+    pass.setBindGroup(0, own.group);
     pass.dispatchWorkgroups(nx, ny);
     pass.end();
   }
@@ -1034,7 +1046,7 @@ export class Overlay {
     return t;
   }
 
-  /** Lays `t`'s rect (px of the screen: its left, top, width, height) over the screen. */
+  /** Lays `t`'s rect (px of the screen: its left, top, width, height) over the screen. (Once a `submit`: the rect is written when the commands are sent.) */
   lay(enc: GPUCommandEncoder, screen: GPUTextureView, t: OverTarget, rect: readonly [number, number, number, number], size: readonly [number, number], timing?: GPURenderPassTimestampWrites): void {
     this.data.set([...rect, ...size, 0, 0]);
     this.device.queue.writeBuffer(this.buffer, 0, this.data);

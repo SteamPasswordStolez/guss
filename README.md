@@ -88,13 +88,25 @@ The pass has one colour attachment, of the canvas' format, one sample a pixel an
 | `stamp` | The number in blue. Cleared every frame, it is always 1. Who counts it up instead (1 to 2047) need not clear. |
 | `toLast` | The matrix from this frame's clip space to the last one's, both without jitter, by columns. It takes a depth of **-1 to 1**; with a projection of 0 to 1 put `z / 2 + w / 2` in front of it, as the example does. |
 | `eye` | Where the camera is now, seen through the last frame's matrix: its x, y and w. |
-| `over` | Two numbers that make one over the distance (along the view) out of a depth: `depth * over[0] + over[1]`. |
+| `over` | Two numbers that make one over the distance (along the view) out of a depth: `depth * over[0] + over[1]`. In metres, as `eye` is: some of the numbers go by them. |
 | `depthOut` | A depth texture as large as the large picture. It is written along with it, for what you draw over it in full size: smoke, glass, particles. GUSS 2 reads it again in the next frame. |
 | `fresh` | True for the first frame and after a cut. |
 
 The small picture's alpha (`KINDS`): `sky` 1/16, `solid` 1/8, `cut` 1/4 (leaves and the like, cut out), `loose` 7/16 (moves but does not say so, grass in the wind: it is remembered for a shorter time), `swaying` 5/8 and `mover` 3/4 (they say where they were, in `moves`). If you have none of this, pass the options with `kinds: false`: then every pixel asks `moves`.
 
-It needs no feature of the card and no limit beyond WebGPU's own. `timestamp-query` is used if you pass `timing`.
+It needs no feature of the card and no limit beyond WebGPU's own, but the whole of that: in the compatibility mode (`featureLevel: 'compatibility'`) it does not run. `timestamp-query` is used if you pass `timing`.
+
+### The options
+
+`GUSS_DEFAULTS` is GUSS 1 and `GUSS_2` is GUSS 2. The single switches are there to take it apart and see what each part is worth, and not all of them reach every shader:
+
+| | GUSS 1, one pass | by squares (`tiles`, so GUSS 2 too) |
+|---|---|---|
+| `learned`, `kinds` | yes | every kind of square that was drawn in the frame (`face`, `bumpy`, `edge`, `rest`) |
+| `cubic`, `cross`, `deep`, `sky`, `keen`, `dither`, `half` | yes | the kind `rest` alone: all of the first picture after a beginning or a cut, later the squares along the edge of a first-person layer. The other kinds have these parts built in, in whole precision |
+| `rests`, `counts`, `holds`, `young`, `thin`, `swift` | no | with `skip`: which squares rest, and how their pixels go on |
+
+So with GUSS 2 `keen: false` does not make the picture softer, nor `half: true` the pass quicker. `half` counts where the device was made with the feature `shader-f16`; elsewhere it is left out.
 
 For a weapon in the hands there is `Overlay`: it draws something at four samples a pixel in a small picture of its own and lays it over the large one. Put the weapon's depth into the small picture first, at less than 0.3, and nothing behind it is drawn; what it hides goes on by itself and shows again when it is gone.
 
@@ -132,17 +144,31 @@ Flicker (in steps of 255, less is better) and sharpness (1: the same frame drawn
 - Wires and bars thinner than a pixel of the small picture come apart when the camera moves past them. While it only turns they hold but grow pale, with GUSS 2 unevenly; in a still picture they are whole.
 - What moves and tells nobody (shadows that wander, water, moving textures) is found by its colours alone and comes a little late. What is seen through belongs over the large picture, not into the small one.
 - No phone and no Apple card has run it yet.
+- A frame drawn twice by GUSS 2 is not the same to the last bit. Where two squares that were drawn meet across a corner of one that rests, both reach over the corner, and which of them is the last there is left to the card: about a hundred pixels of 1280 x 720. Against the truth it makes no difference, but a test that compares pictures has to allow for it. GUSS 1 comes out the same.
 - 8 bits a channel in and out: no HDR.
 - The API is not frozen: a minor version may change it.
 
 ## What was learned
 
-How much this frame's sample counts, how far the history is trusted where it is out of range, how long it is remembered and how much of what lies between the samples goes in: numbers picked by hand say that, and while the picture moves a very small net moves them a little, pixel by pixel. It looks at differences of brightness and says no colour. It is four cells and 64 numbers ([src/gussNumbers.ts](src/gussNumbers.ts)), worked out right in the shader:
+How much this frame's sample counts, how far the history is trusted where it is out of range, how long it is remembered and how much of what lies between the samples goes in: numbers picked by hand say that, and while the picture moves, and along the edges of things in a still one too, a very small net moves them a little, pixel by pixel. It looks at differences of brightness and says no colour. It is four cells and 64 numbers ([src/gussNumbers.ts](src/gussNumbers.ts)), worked out right in the shader:
 
 - what goes in, of each pixel: how wide the range of its neighbours' brightness is, how far the sample lies from the history, how far the history lies out of the range, how far off the pixel's middle the sample fell; and of its square: how fast the picture moves, and what stood there (something the samples missed, an edge, a surface);
 - what comes out: a little more or less of each of the four above.
 
-It was fitted to the pass itself, written once more as a compute shader that also works out its slopes, on some 300 pieces of 192 x 192 pixels from seven maps of our game (walking, running, looking round, standing, wind, running soldiers), against the same frames drawn sixteen times over in full size. That code feeds on pictures only the game can draw, so it is not in this repository.
+It was fitted to the pass itself, written once more as a compute shader that also works out its slopes, on some 300 pieces of 192 x 192 pixels from seven maps of our game (walking, running, looking round, standing, wind, running soldiers), against the same frames drawn sixteen times over in full size. That code feeds on pictures only the game can draw, so it is not in this repository. It was fitted at 67 % alone: one set of 64 numbers serves all three scales, and the source has it three times.
+
+**It knows our game, not your scene.** On moving pieces of the game's frames, in the copy of the pass it was fitted with, it was 4 % less wrong and flickered 9 % less than the learned tables whose place it took; against no learning at all we have not measured it there. In this repository's example, which it has never seen, the picture is nearer to the truth **without** it. In dB (PSNR, more is better) against the same frames at 36 samples a pixel, with the net / with its 64 numbers set to 0, at 1280 x 720 on a GTX 1660 Ti, each the mean of 18 frames:
+
+| | 67 % | 59 % | 50 % |
+|---|---|---|---|
+| GUSS 1, the example's camera | 31.5 / 32.1 | 31.2 / 31.6 | 30.7 / 31.0 |
+| GUSS 1, four times as fast | 31.9 / 32.0 | 31.5 / 31.5 | 30.8 / 30.8 |
+| GUSS 1, standing still | 33.5 / 34.1 | 33.0 / 33.5 | 32.2 / 32.6 |
+| GUSS 2, the example's camera | 31.4 / 31.9 | 31.2 / 31.5 | 30.6 / 30.7 |
+| GUSS 2, four times as fast | 31.8 / 31.8 | 31.3 / 31.3 | 30.6 / 30.5 |
+| GUSS 2, standing still | 33.3 / 34.0 | 32.8 / 33.3 | 31.9 / 32.1 |
+
+What it gives there is calm: standing still the picture flickers about a fifth less with it. So try `learned: false` on scenes of your own, and look.
 
 ## Whose ideas these are
 

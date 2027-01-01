@@ -1,6 +1,6 @@
 {
   "name": "guss-upscaler",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "GUSS, a temporal upscaler for WebGPU, made for graphics cards that share memory with the processor",
   "keywords": ["webgpu", "wgsl", "upscaling", "upscaler", "temporal", "antialiasing", "taa", "integrated-graphics"],
   "license": "MIT",

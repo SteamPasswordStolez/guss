@@ -26,8 +26,17 @@ import { Rests } from './gussRests.js';
 export const TILES = ['face', 'bumpy', 'edge', 'on', 'onBumpy', 'onEdge', 'sky', 'gun', 'rest'] as const;
 export type TileKind = (typeof TILES)[number];
 
-/** Numbers of a square in the list: which it is, what lies round it, the depth at its corners (left and right above, then below), what is told of it (`stirred`). */
-const WORDS = 7;
+/** Numbers of a square in the list: which it is, what lies round it, the depth at its corners (left and right above, then below). */
+const WORDS = 6;
+
+/**
+ * What is written down of every square for the next frame's choice, each thing in a layer of its own (`stirred`). The first is the sorting's
+ * (`sort`). The other two are marks, 1 where it is so: something moved by itself there; some of it is too young to go on from. The pixels that
+ * find it so set them, many of them in one pass and in no order: so all that write one place write the same, and whoever comes last changes
+ * nothing. (As two bits of one number the later word wiped out the earlier: three squares in ten with a mover in them
+ * forgot it.)
+ */
+export const STIRRED = { tells: 0, moved: 1, young: 2 } as const;
 
 /** Darker than about this a red's or a blue's share of the green says nothing. */
 const DARK = 0.02;
@@ -43,7 +52,7 @@ const MOVES = (kind: TileKind): boolean => kind === 'face' || kind === 'bumpy' |
 /** What every one of them reads (the same places as guss.ts has them), and how a square is laid on the large picture. */
 const HEAD = (kind: TileKind, o: GussOptions): string => /* wgsl */ `${UNIFORMS}@group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var color: texture_2d<f32>;
-${ASKS[kind] === 'depth' ? '@group(0) @binding(2) var depth: texture_depth_2d;\n' : ASKS[kind] ? '@group(0) @binding(8) var laid: texture_2d<f32>;\n' : ''}${MOVES(kind) ? '@group(0) @binding(3) var mv: texture_2d<f32>;\n@group(0) @binding(11) var stirred: texture_storage_2d<r32uint, write>;\n' : ''}@group(0) @binding(4) var past: texture_2d<f32>;
+${ASKS[kind] === 'depth' ? '@group(0) @binding(2) var depth: texture_depth_2d;\n' : ASKS[kind] ? '@group(0) @binding(8) var laid: texture_2d<f32>;\n' : ''}${MOVES(kind) ? '@group(0) @binding(3) var mv: texture_2d<f32>;\n@group(0) @binding(11) var stirred: texture_storage_2d_array<r32uint, write>;\n' : ''}@group(0) @binding(4) var past: texture_2d<f32>;
 @group(0) @binding(5) var known: texture_2d<u32>;
 @group(0) @binding(6) var nearest: sampler;
 @group(0) @binding(7) var linear: sampler;
@@ -70,7 +79,7 @@ ${ASKS[kind] ? `  /** Where it was but for its depth's part (guss.ts). */
 ${LEARNS(kind, o) && kind !== 'edge' ? `  /** What was learned goes by how fast the picture moves, too: the cells' part of that, on a face, and the answer's (gussNet.ts). */
   @location(4) @interpolate(flat) lean: vec4f,
   @location(9) @interpolate(flat) says: vec4f,
-` : ''}${MOVES(kind) ? '  /** Which square it is, and what is told of it so far (`stirred`). */\n  @location(7) @interpolate(flat) stirs: vec2u,\n' : ''}}
+` : ''}${MOVES(kind) ? '  /** Which square it is. */\n  @location(7) @interpolate(flat) square: u32,\n' : ''}}
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> V {
   let t = (${TILES.indexOf(kind)}u * u32(u.squares) + k) * ${WORDS}u;
   let square = vec2u(tiles[t] & 0xffffu, tiles[t] >> 16u);
@@ -98,7 +107,7 @@ ${ASKS[kind] ? '  o.was = u.last * vec4f(o.at.xy, 0.0, 1.0);' : `  let was = u.l
   let went = dot(gone, gone);
   let calm = exp2(-went * ${f(GUSS_NUMBERS.settles * Math.LOG2E)});
   o.pace = vec4f(went, calm, mix(u.cap, ${f(GUSS_NUMBERS.still)} * u.share, calm), 1.0 - ${f(GUSS_NUMBERS.haste)} * went / (went + ${f(GUSS_NUMBERS.hasteAt)}));
-${LEARNS(kind, o) && kind !== 'edge' ? '  let pace = paceOf(went);\n  o.lean = leanOf(pace);\n  o.says = saysOf(pace);\n' : ''}${MOVES(kind) ? '  o.stirs = vec2u(tiles[t], tiles[t + 6u]);\n' : ''}  return o;
+${LEARNS(kind, o) && kind !== 'edge' ? '  let pace = paceOf(went);\n  o.lean = leanOf(pace);\n  o.says = saysOf(pace);\n' : ''}${MOVES(kind) ? '  o.square = tiles[t];\n' : ''}  return o;
 }
 
 fn least(v: vec4f) -> f32 { return min(min(v.x, v.y), min(v.z, v.w)); }
@@ -115,15 +124,16 @@ fn kept(uv: vec2f) -> vec3f {
 fn strewn(grain: f32) -> f32 {
   return fract(52.9829189 * fract(grain)) * ${(1 / 1023).toFixed(9)} - ${(0.5 / 1023).toFixed(9)};
 }
-${MOVES(kind) ? `// Says of its square what the next frame's choice is to know (\`stirred\`).
-fn mark(v: V, what: u32) { textureStore(stirred, vec2i(vec2u(v.stirs.x & 0xffffu, v.stirs.x >> 16u)), vec4u(v.stirs.y | what, 0u, 0u, 0u)); }
+${MOVES(kind) ? `// Says of its square what the next frame's choice is to know (\`STIRRED\`).
+fn mark(v: V, what: u32) { textureStore(stirred, vec2u(v.square & 0xffffu, v.square >> 16u), what, vec4u(1u, 0u, 0u, 0u)); }
 // Where what shows here stood a frame ago if it may move by itself (the small picture's alpha says so) and did: written where it shows, in the
 // picture of the motions. The square is marked for the next frame's choice. (Found out here, where few pixels ask: to look all of the small
 // picture or of the motions over for it beforehand cost a UHD 630 half a millisecond.)
 fn moved(v: V, at: vec2f, here: vec2f) -> vec3f {
   let m = textureLoad(mv, vec2i(at), 0);
   if (m.a <= 0.5 || m.b != u.moves) { return vec3f(0.0); }
-  mark(v, 3u);
+  mark(v, ${STIRRED.moved}u);
+  mark(v, ${STIRRED.young}u);
   return vec3f(here + vec2f(m.x, -m.y), 1.0);
 }
 // Along the border of a square that rests no sample of this frame may tell of the nearer of two things: its last ones have rested with it. So
@@ -208,7 +218,10 @@ fn placed(v: V, px: vec2f, corner: vec2f) -> W {
  * A square's sides in the large picture (left, top, right, bottom): at every second pixel, so that no four pixels the card shades
  * together belong to two. Between one that was drawn and one that wasn't the border gives way to the first: every pixel a sample of
  * this frame fell nearest to is the drawn one's (or a pixel in sixteen lost its sample and the picture some of its sharpness). Where
- * four meet none of them can leave a hole: for that two would have to be drawn and not drawn at once.
+ * four meet none of them can leave a hole: for that two would have to be drawn and not drawn at once. But two that were drawn and meet across
+ * a corner of one that was not both reach over it, two by two pixels, and the last in the list has those, which is written in no order: the same
+ * frame drawn twice comes out different in about a hundred pixels of 1280 x 720. Each is right up to one frame's sample, and against the truth it
+ * makes no difference; to draw them in an order cost a UHD 630 0.23 ms, to leave each to the square its sample lies in (`discard`) 0.85.
  */
 const corners = (): string => /* wgsl */ `// \`how\`: which of the four beside it were drawn (bits 0 to 3), which are the other sort (4 to 7), whether it wasn't drawn itself
 // (8).
@@ -307,9 +320,9 @@ const BESIDE = (o: GussOptions): string => /* wgsl */ `  let z = depths(corner);
     // As far off as one of the two things that show here would have been?
     let far = stored * iw;
     let share = abs(over * far - 1.0);
-    // (Grass, which moves and tells nobody how: guss.ts.)
+${o.kinds ? `    // (Grass, which moves and tells nobody how: guss.ts.)
     if (${LOOSE('sample.a')}) { age = min(age, max(${f(GUSS_NUMBERS.sways)} * w.near.z, 1.0)); }
-    if (!strides && min(share.x, share.y) >= ${f(GUSS_NUMBERS.sameWithin)} + ${f(GUSS_NUMBERS.sameNear)} * over.x) {
+` : ''}    if (!strides && min(share.x, share.y) >= ${f(GUSS_NUMBERS.sameWithin)} + ${f(GUSS_NUMBERS.sameNear)} * over.x) {
       let slip = (u.eye.xy - uv * u.size * u.eye.z) * (1.0 / far - over.x) * iw;
       if (age > 1.5 && dot(slip, slip) < ${f(GUSS_NUMBERS.slip)}) {
         stood = 1.0;
@@ -448,7 +461,7 @@ ${GUSS_NUMBERS.back > 0 ? `    if (rich && age > 3.5 && !strides && !beyond) {
   o.known = remember(away, age) | select(0u, 0x8000u, strides);
   // Too young to go on from: its square is not to rest in the next frame. (Asked of one place of a square, its age missed the strip a
   // soldier had just left, and his trail grew by a seventh.)
-  if (age < ${f(GUSS_NUMBERS.trusted)} && (!beyond || age <= 0.0)) { mark(v, select(2u, 3u, strides)); }
+  if (age < ${f(GUSS_NUMBERS.trusted)} && (!beyond || age <= 0.0)) { mark(v, ${STIRRED.young}u); }
   o.shown = vec4f(c + relief, 1.0);
   o.past = vec4f(c + strew, 0.0);${ASKS[kind] ? '\n  o.depth = w.depth;' : ''}
   return o;
@@ -607,7 +620,7 @@ ${UNIFORMS}
 @group(0) @binding(4) var nearest: sampler;
 @group(0) @binding(5) var<storage, read_write> args: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> tiles: array<u32>;
-@group(0) @binding(7) var stirred: texture_storage_2d<r32uint, write>;
+@group(0) @binding(7) var stirred: texture_storage_2d_array<r32uint, write>;
 @group(0) @binding(8) var chosen: texture_2d<u32>;
 @group(0) @binding(9) var color: texture_2d<f32>;
 ${corners()}
@@ -619,11 +632,14 @@ fn lay(at: vec2f, z: f32) -> bool {
   return was.z > 0.0 && all(was.xy >= vec2f(0.0)) && all(was.xy < vec2f(was.z));
 }
 
-struct Found { kind: u32, how: u32, level: vec4f, tells: u32 }
+struct Found { kind: u32, how: u32, level: vec4f, tells: u32, moved: u32 }
 @compute @workgroup_size(4, 4) fn sort(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(ceil(u.small * ${f(1 / SQUARE)})))) { return; }
   let a = find(id.xy);
-  textureStore(stirred, vec2i(id.xy), vec4u(a.tells, 0u, 0u, 0u));
+  // (The marks begin anew: the pixels set them after this.)
+  textureStore(stirred, id.xy, ${STIRRED.tells}u, vec4u(a.tells, 0u, 0u, 0u));
+  textureStore(stirred, id.xy, ${STIRRED.moved}u, vec4u(a.moved, 0u, 0u, 0u));
+  textureStore(stirred, id.xy, ${STIRRED.young}u, vec4u(0u));
   let t = (a.kind * u32(u.squares) + atomicAdd(&args[a.kind * 4u + 1u], 1u)) * ${WORDS}u;
   tiles[t] = id.x | (id.y << 16u);
   tiles[t + 1u] = a.how;
@@ -631,7 +647,6 @@ struct Found { kind: u32, how: u32, level: vec4f, tells: u32 }
   tiles[t + 3u] = bitcast<u32>(a.level.y);
   tiles[t + 4u] = bitcast<u32>(a.level.z);
   tiles[t + 5u] = bitcast<u32>(a.level.w);
-  tiles[t + 6u] = a.tells;
 }
 
 fn find(square: vec2u) -> Found {
@@ -732,20 +747,20 @@ ${thin ? `  slim = max(slim, ${f(GUSS_NUMBERS.thin)} * min(above, lower) - latel
       else { kind = select(select(${TILES.indexOf('face')}u, ${TILES.indexOf('sky')}u, least(z) == 1.0), ${TILES.indexOf('on')}u, left); }
     }
   }
-  // What the next frame's choice goes by (\`stirred\`), so that it needn't walk over the large pictures for it: bit 0, something moved by
-  // itself here, bit 1, some of it is too young to go on from (set by the pixels that find it so: \`mark\`; where both are, whoever comes
-  // last has the word), bit 2, something thin stands before what is behind it; 8 to 15, by how much what shows lies off one plane at the most, in one over
+  // What the next frame's choice goes by (\`STIRRED\`), so that it needn't walk over the large pictures for it: bit 0, something thin stands
+  // before what is behind it; 8 to 15, by how much what shows lies off one plane at the most, in one over
   // metres, eight steps to a doubling; 16 to 23 and 24 to 31, one over how far off the nearest and the farthest are, sixteen steps to one.
   let uneven = max(off - ${f(FLAT)} * nearestOf, 0.0) * -u.over.x;
   let steps = clamp(vec3f(log2(max(uneven, 1e-6)) * 8.0 + 160.0, log2(max(vec2f(nearestOf, farthestOf) * u.over.x + u.over.y, vec2f(1e-4))) * 16.0 + 176.0), vec3f(0.0), vec3f(255.0));
-  var tells = ${thin ? `select(0u, 4u, most(slim) > ${f(GUSS_NUMBERS.thin - 1)} * unit && nearestOf >= ${f(GUN_DEPTH)}) | ` : ''}(u32(steps.x) << 8u) | (u32(steps.y) << 16u) | (u32(steps.z) << 24u);
+  let tells = ${thin ? `select(0u, 1u, most(slim) > ${f(GUSS_NUMBERS.thin - 1)} * unit && nearestOf >= ${f(GUN_DEPTH)}) | ` : ''}(u32(steps.x) << 8u) | (u32(steps.y) << 16u) | (u32(steps.z) << 24u);
   // (Where the gun's edge is, guss.ts's own shader draws, which marks nothing: there it is looked for here.)
+  var moved = 0u;
   if (kind == ${TILES.indexOf('rest')}u && u.moves > 0.0) {
     var mover = false;
 ${[0, 1, 2, 3, 4].map((y) => FIVE((x) => `    if (${kinds ? `most(textureGather(3, color, nearest, ${FOUR(x, y)})) > 0.5 && ` : ''}!mover) { mover = any(textureGather(2, mv, nearest, ${FOUR(x, y)}) == vec4f(u.moves)); }`)).join('\n')}
-    if (mover) { tells |= 1u; }
+    moved = u32(mover);
   }
-  return Found(kind, dot(vec4u(drawn), vec4u(1u, 2u, 4u, 8u)) | how, cz, tells);
+  return Found(kind, dot(vec4u(drawn), vec4u(1u, 2u, 4u, 8u)) | how, cz, tells, moved);
 }
 `;
 
@@ -852,7 +867,7 @@ struct Args { corners: u32, squares: atomic<u32>, first: u32, base: u32 }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var depth: texture_depth_2d;
 @group(0) @binding(2) var felt: texture_2d<u32>;
-@group(0) @binding(3) var stirred: texture_2d<u32>;
+@group(0) @binding(3) var stirred: texture_2d_array<u32>;
 @group(0) @binding(4) var nearest: sampler;
 @group(0) @binding(5) var<storage, read_write> args: Args;
 @group(0) @binding(6) var<storage, read_write> list: array<u32>;
@@ -899,8 +914,8 @@ fn without(square: vec2u) -> bool {
   // Something moved by itself here or in one of the squares round it, a frame ago?
   let middle = (vec2f(square) + 0.5) / vec2f(textureDimensions(stirred));
   let by = 0.5 / vec2f(textureDimensions(stirred));
-  let round = textureGather(0, stirred, nearest, middle - by) | textureGather(0, stirred, nearest, middle + by) | textureGather(0, stirred, nearest, middle + vec2f(by.x, -by.y)) | textureGather(0, stirred, nearest, middle + vec2f(-by.x, by.y));
-  return ((round.x | round.y | round.z | round.w) & 1u) == 0u;
+  let round = textureGather(0, stirred, nearest, middle - by, ${STIRRED.moved}u) | textureGather(0, stirred, nearest, middle + by, ${STIRRED.moved}u) | textureGather(0, stirred, nearest, middle + vec2f(by.x, -by.y), ${STIRRED.moved}u) | textureGather(0, stirred, nearest, middle + vec2f(-by.x, by.y), ${STIRRED.moved}u);
+  return (round.x | round.y | round.z | round.w) == 0u;
 }
 `;
 
@@ -941,10 +956,12 @@ export const UNIFORM: Bind = { buffer: { type: 'uniform' } };
 export const STORE: Bind = { buffer: { type: 'storage' } };
 export const READ: Bind = { texture: { sampleType: 'float' } };
 export const WHOLE: Bind = { texture: { sampleType: 'uint' } };
+/** `stirred`, read. */
+export const LAYERS: Bind = { texture: { sampleType: 'uint', viewDimension: '2d-array' } };
 export const DEPTH: Bind = { texture: { sampleType: 'depth' } };
 const RAW: Bind = { texture: { sampleType: 'unfilterable-float' } };
 export const NEAREST: Bind = { sampler: { type: 'non-filtering' } };
-export const INTO = (format: GPUTextureFormat): Bind => ({ storageTexture: { access: 'write-only', format } });
+export const INTO = (format: GPUTextureFormat, viewDimension: GPUTextureViewDimension = '2d'): Bind => ({ storageTexture: { access: 'write-only', format, viewDimension } });
 
 /** One of the computations: its pipeline, and the groups of what it was given (made anew when that is another). */
 export class Step {
@@ -997,7 +1014,7 @@ export class Tiles {
   private squares = 0;
   private readonly none = noSquares();
   private across = 0;
-  /** What was felt of each quarter of a square; and in which squares something moved by itself, for the next frame. */
+  /** What was felt of each quarter of a square; and what is written down of every square for the next frame (`STIRRED`). */
   private felt: { texture: GPUTexture; view: GPUTextureView } | null = null;
   stirred: { texture: GPUTexture; view: GPUTextureView } | null = null;
   /** The squares that go without this frame; and a texel that says none does, for a frame in which nothing was chosen. */
@@ -1006,11 +1023,11 @@ export class Tiles {
   private asked = false;
 
   constructor(private readonly device: GPUDevice, layout: GPUBindGroupLayout, targets: GPUColorTargetState[], options: GussOptions, out: GPUTextureFormat = 'depth24plus') {
-    this.sorter = new Step(device, sortWgsl(options.kinds, options.skip && options.rests !== false && options.thin !== false), 'sort', [UNIFORM, READ, DEPTH, RAW, NEAREST, STORE, STORE, INTO('r32uint'), WHOLE, READ]);
+    this.sorter = new Step(device, sortWgsl(options.kinds, options.skip && options.rests !== false && options.thin !== false), 'sort', [UNIFORM, READ, DEPTH, RAW, NEAREST, STORE, STORE, INTO('r32uint', '2d-array'), WHOLE, READ]);
     if (options.skip && options.rests !== false) this.rests = new Rests(device, !!options.swift, options.young !== false, options.thin !== false);
     else if (options.skip) {
       this.feels = new Step(device, feelWgsl(), 'feel', [UNIFORM, DEPTH, WHOLE, READ, NEAREST, INTO('r32uint')]);
-      this.picks = new Step(device, pickWgsl(), 'pick', [UNIFORM, DEPTH, WHOLE, WHOLE, NEAREST, STORE, STORE, INTO('r32float'), INTO('r32uint')]);
+      this.picks = new Step(device, pickWgsl(), 'pick', [UNIFORM, DEPTH, WHOLE, LAYERS, NEAREST, STORE, STORE, INTO('r32float'), INTO('r32uint')]);
     }
     this.nearest = device.createSampler();
     const own = device.createPipelineLayout({ bindGroupLayouts: [layout] });
@@ -1039,13 +1056,13 @@ export class Tiles {
     this.across = across;
     this.squares = across * down;
     this.list = this.device.createBuffer({ size: listBytes(this.squares), usage: GPUBufferUsage.STORAGE });
-    const made = (w: number, h: number) => {
-      const texture = this.device.createTexture({ size: [w, h], format: 'r32uint', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    const made = (w: number, h: number, layers = 1) => {
+      const texture = this.device.createTexture({ size: [w, h, layers], format: 'r32uint', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
       return { texture, view: texture.createView() };
     };
     this.felt = this.feels && made(across * 2, down * 2);
     this.rests?.resize(across, down);
-    this.stirred = made(across, down);
+    this.stirred = made(across, down, Object.keys(STIRRED).length);
     this.chosen = made(across, down);
     this.nobody = made(1, 1);
     for (const s of [this.sorter, this.feels, this.picks]) s?.forget();

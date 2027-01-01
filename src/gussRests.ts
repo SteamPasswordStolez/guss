@@ -25,7 +25,7 @@
  * Bound to no engine, like guss.ts.
  */
 import { GUN_DEPTH, GUSS_NUMBERS as N, SQUARE, UNIFORMS, f } from './guss.js';
-import { DEPTH, INTO, NEAREST, READ, STORE, Step, UNIFORM, WHOLE, type ChoiceFrame } from './gussTiles.js';
+import { DEPTH, INTO, LAYERS, NEAREST, READ, STIRRED, STORE, Step, UNIFORM, WHOLE, type ChoiceFrame } from './gussTiles.js';
 
 export const RESTS = {
   /** Two things part where the view's movement takes them apart by more than this (px of the large picture a frame, squared). */
@@ -68,7 +68,7 @@ struct Args { corners: u32, squares: atomic<u32>, first: u32, base: u32 }
 @group(0) @binding(2) var known: texture_2d<u32>;
 @group(0) @binding(3) var nearest: sampler;
 @group(0) @binding(4) var before: texture_depth_2d;
-@group(0) @binding(5) var told: texture_2d<u32>;
+@group(0) @binding(5) var told: texture_2d_array<u32>;
 @group(0) @binding(6) var last: texture_2d<u32>;
 @group(0) @binding(7) var<storage, read_write> args: Args;
 @group(0) @binding(8) var<storage, read_write> list: array<u32>;
@@ -94,30 +94,29 @@ struct Under {
   /** Of the one it lay over most: how much its pixels have been found to differ (0 to 1), and how many frames in a row it has rested. */
   peak: f32,
   run: u32,
-  /** Whether some of it was too young to go on from, by its own pixels' word (told, bit 1). */
+  /** Whether some of it was too young to go on from, by its own pixels' word (\`STIRRED\`). */
   young: bool,
-  /** Whether something thin stood before what was behind it (bit 2). */
+  /** Whether something thin stood before what was behind it. */
   thin: bool,
 }
 fn under(at: vec2f) -> Under {
   let c = at * u.small * ${f(1 / SQUARE)};
   let place = c / vec2f(textureDimensions(told));
-  let t = textureGather(0, told, nearest, place);
+  let t = textureGather(0, told, nearest, place, ${STIRRED.tells}u);
+  let y = textureGather(0, told, nearest, place, ${STIRRED.young}u);
   let r = textureGather(0, last, nearest, place);
   // (One that it only touches by a pixel doesn't count.)
   let share = fract(c - 0.5);
   let on = vec4<bool>(share.x < 0.875 && share.y > 0.125, share.x > 0.125 && share.y > 0.125, share.x > 0.125 && share.y < 0.875, share.x < 0.875 && share.y < 0.875);
   let near = most(select(vec4f(0.0), vec4f((t >> vec4u(16u)) & vec4u(255u)), on));
   let far = least(select(vec4f(255.0), vec4f(t >> vec4u(24u)), on));
-  let says = t & select(vec4u(0u), vec4u(6u), on);
-  let said = says.x | says.y | says.z | says.w;
   let bent = most(select(vec4f(0.0), vec4f((t >> vec4u(8u)) & vec4u(255u)), on));
   // (What goes along with a square is that of the one it lay over most, or it would spread by a square a frame.)
   let most4 = vec4<bool>(share.x < 0.5 && share.y >= 0.5, share.x >= 0.5 && share.y >= 0.5, share.x >= 0.5 && share.y < 0.5, share.x < 0.5 && share.y < 0.5);
   let peak = most(select(vec4f(0.0), vec4f((r >> vec4u(2u)) & vec4u(1023u)), most4));
   let runs = select(vec4u(0u), r & vec4u(3u), most4);
   return Under(exp2(fma(near, ${f(1 / FAR[0])}, ${f(-FAR[1] / FAR[0])})), exp2(fma(far, ${f(1 / FAR[0])}, ${f(-FAR[1] / FAR[0])})), exp2(fma(bent, ${f(1 / BENT[0])}, ${f(-BENT[1] / BENT[0])})),
-    peak * ${(1 / 1023).toFixed(9)}, max(max(runs.x, runs.y), max(runs.z, runs.w)), (said & 2u) != 0u, (said & 4u) != 0u);
+    peak * ${(1 / 1023).toFixed(9)}, max(max(runs.x, runs.y), max(runs.z, runs.w)), any(on & (y != vec4u(0u))), any(on & ((t & vec4u(1u)) != vec4u(0u))));
 }
 
 /** How much the pixels round there differ: one of the four by fours that lie in a line of the cache, another of nine every frame. */
@@ -198,8 +197,8 @@ ${thin ? `  // (A pole that every fourth frame knows nothing of thins out and br
   // Something moved by itself here or in one of the squares round it, a frame ago?
   let one = 1.0 / vec2f(textureDimensions(told));
   let own = (vec2f(square) + 0.5) * one;
-  let round = textureGather(0, told, nearest, own - 0.5 * one) | textureGather(0, told, nearest, own + 0.5 * one) | textureGather(0, told, nearest, own + vec2f(0.5, -0.5) * one) | textureGather(0, told, nearest, own + vec2f(-0.5, 0.5) * one);
-  if (((round.x | round.y | round.z | round.w) & 1u) != 0u) { return Answer(0u, keeps | ${why('mover')}); }
+  let round = textureGather(0, told, nearest, own - 0.5 * one, ${STIRRED.moved}u) | textureGather(0, told, nearest, own + 0.5 * one, ${STIRRED.moved}u) | textureGather(0, told, nearest, own + vec2f(0.5, -0.5) * one, ${STIRRED.moved}u) | textureGather(0, told, nearest, own + vec2f(-0.5, 0.5) * one, ${STIRRED.moved}u);
+  if ((round.x | round.y | round.z | round.w) != 0u) { return Answer(0u, keeps | ${why('mover')}); }
   // Does the history hold there: with some frames behind it, inside the picture, and nothing that moved by itself? (All of it: what a soldier
   // has just left is a strip of a square, and one place of it says nothing of that. At one place even so: a square that rested marks nothing.)
 ${young ? `  if (a.young) { return Answer(0u, keeps | ${why('young')}); }
@@ -256,7 +255,7 @@ export class Rests {
   private at = 0;
 
   constructor(private readonly device: GPUDevice, swift: boolean, young: boolean, thin: boolean) {
-    this.step = new Step(device, restWgsl(swift, young, thin), 'rest', [UNIFORM, DEPTH, WHOLE, NEAREST, DEPTH, WHOLE, WHOLE, STORE, STORE, INTO('r32float'), INTO('r32uint'), READ, INTO('r32uint')]);
+    this.step = new Step(device, restWgsl(swift, young, thin), 'rest', [UNIFORM, DEPTH, WHOLE, NEAREST, DEPTH, LAYERS, WHOLE, STORE, STORE, INTO('r32float'), INTO('r32uint'), READ, INTO('r32uint')]);
     this.nearest = device.createSampler();
   }
 
