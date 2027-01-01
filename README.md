@@ -11,6 +11,8 @@ There are two of it, in one class:
 
 ![The same moment three ways: stretched, GUSS 2, and drawn in full size](docs/compare.webp)
 
+**[Open the example in your browser](https://steampasswordstolez.github.io/guss/)**: native, stretched, GUSS 1 and GUSS 2, side by side.
+
 *The example in this repository while its camera moves, 1280 x 720, enlarged by two. The last row is what it is bad at: wires thinner than a pixel.*
 
 It was made for [Strikegy](https://strikegy.xyz), a first-person shooter in the browser.

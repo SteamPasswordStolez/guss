@@ -11,6 +11,8 @@ WebGPU용 시간 누적 업스케일러입니다. 이름은 *Guided Update Super
 
 ![같은 순간을 세 가지로: 늘리기만 한 것, GUSS 2, 원래 크기로 그린 것](docs/compare.webp)
 
+**[예제를 브라우저에서 바로 열기](https://steampasswordstolez.github.io/guss/)**: 원래 크기, 늘리기, GUSS 1, GUSS 2를 나란히 견줘 볼 수 있습니다.
+
 *이 저장소의 예제를 카메라가 움직일 때 찍은 것입니다(1280 x 720, 두 배로 키움). 왼쪽부터 67 %로 그려 늘린 것, 67 %로 그려 GUSS 2로 만든 것, 원래 크기로 그린 것입니다. 맨 아랫줄은 GUSS가 잘 못하는 것, 화소보다 가는 전선입니다.*
 
 브라우저에서 하는 1인칭 슈팅 게임 [Strikegy](https://strikegy.xyz)를 위해 만들었습니다.
