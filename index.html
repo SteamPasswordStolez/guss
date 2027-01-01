@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>GUSS, a temporal upscaler for WebGPU</title>
+    <style>html,body{color:#cfd4da;background:#0c0e11;height:100%;margin:0;font:13px/1.45 system-ui,sans-serif;overflow:hidden}canvas{width:100vw;height:100vh;display:block}#panel{background:#101318e6;border:1px solid #2a3038;border-radius:3px;gap:7px;padding:10px 12px;display:grid;position:fixed;top:12px;left:12px}#panel div{align-items:center;gap:4px;display:flex}#panel span{color:#848d98;width:62px}button{font:inherit;color:inherit;cursor:pointer;background:#1b2027;border:1px solid #2f3640;border-radius:2px;padding:3px 9px}button:hover{border-color:#5a6472}button.on{color:#101318;background:#d8dde3;border-color:#d8dde3}#told{white-space:pre;min-height:54px;margin:0;font:12px/1.5 ui-monospace,Consolas,monospace}#split{accent-color:#d8dde3;width:100vw;margin:0;display:none;position:fixed;bottom:14px;left:0}#line{top:0;bottom:0;left:calc(var(--split,.5) * 100vw);pointer-events:none;background:#ffffffb0;width:1px;display:none;position:fixed}.split #split,.split #line{display:block}.bare #panel,.bare #split,.bare #line{display:none}</style>
+    <script type="module" crossorigin src="./assets/index-BzQVmhh8.js"></script>
+  </head>
+  <body>
+    <canvas id="screen"></canvas>
+    <i id="line"></i>
+    <section id="panel">
+      <div><span>picture</span><button data-key="way" value="native">native, 4 samples</button><button data-key="way" value="bilinear">bilinear</button><button data-key="way" value="guss1">GUSS 1</button><button data-key="way" value="guss2">GUSS 2</button></div>
+      <div><span>drawn at</span><button data-key="share" value="67">67 %</button><button data-key="share" value="59">59 %</button><button data-key="share" value="50">50 %</button></div>
+      <div><span>camera</span><button data-key="camera" value="moves">moves</button><button data-key="camera" value="still">still</button></div>
+      <div><span>world</span><button data-key="world" value="costly">costly</button><button data-key="world" value="cheap">cheap</button></div>
+      <div><span>to the left</span><button data-key="left" value="none">nothing</button><button data-key="left" value="native">native</button><button data-key="left" value="bilinear">bilinear</button></div>
+      <pre id="told"></pre>
+      <div><span>card</span><b id="card"></b></div>
+      <div><span></span>H hides this</div>
+    </section>
+    <input id="split" type="range" min="0" max="1" step="0.001" value="0.5" aria-label="how much of the picture is the one to the left" />
+  </body>
+</html>
