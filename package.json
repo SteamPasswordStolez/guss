@@ -1,0 +1,33 @@
+{
+  "name": "guss-upscaler",
+  "version": "2.0.0",
+  "description": "GUSS, a temporal upscaler for WebGPU, made for graphics cards that share memory with the processor",
+  "keywords": ["webgpu", "wgsl", "upscaling", "upscaler", "temporal", "antialiasing", "taa", "integrated-graphics"],
+  "license": "MIT",
+  "author": "GlitchedSpell",
+  "homepage": "https://github.com/SteamPasswordStolez/guss#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/SteamPasswordStolez/guss.git" },
+  "type": "module",
+  "main": "./dist/guss.js",
+  "module": "./dist/guss.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/guss.js"
+    }
+  },
+  "files": ["dist", "src", "CHANGELOG.md", "README.ko.md"],
+  "sideEffects": false,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "build:example": "vite build --mode example",
+    "check": "tsc"
+  },
+  "devDependencies": {
+    "@webgpu/types": "0.1.74",
+    "typescript": "6.0.3",
+    "vite": "8.3.1"
+  }
+}
